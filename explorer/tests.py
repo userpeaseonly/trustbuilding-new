@@ -551,13 +551,17 @@ class ExplorerTests(TestCase):
             },
         )
         self.client.force_login(self.company_a)
-        with override_settings(GEMINI_API_KEY='fake-gemini-key'):
+        with override_settings(GEMINI_API_KEY='fake-gemini-key', CELERY_TASK_ALWAYS_EAGER=True):
             with patch('explorer.services.ai_vision.httpx.post', return_value=fake_match_resp):
                 resp = self.client.post(reverse('explorer:complex_studio', args=[cx.pk]), {'action': 'ai_detect_blocks'})
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 202)
         body = resp.json()
         self.assertTrue(body['ok'])
-        self.assertEqual(body['saved'], 1)
+        self.assertEqual(body['status'], 'SUCCEEDED')
+        self.assertEqual(body['result']['saved'], 1)
+        poll = self.client.get(reverse('explorer:job_status', args=[body['job_id']]))
+        self.assertEqual(poll.status_code, 200)
+        self.assertEqual(poll.json()['status'], 'SUCCEEDED')
         hs = ComplexBuildingHotspot.objects.get(complex_explorer=cx, building=self.building)
         self.assertEqual(hs.ai_confidence, 0.97)
         self.assertIn('Block 1', hs.ai_notes)
@@ -583,18 +587,22 @@ class ExplorerTests(TestCase):
             )
 
         self.client.force_login(self.company_a)
-        with override_settings(GEMINI_API_KEY='fake-gemini-key', GEMINI_IMAGE_MODEL='gemini-3.1-flash-image'):
+        with override_settings(GEMINI_API_KEY='fake-gemini-key', GEMINI_IMAGE_MODEL='gemini-3.1-flash-image', CELERY_TASK_ALWAYS_EAGER=True):
             with patch('explorer.services.ai_vision.httpx.post', side_effect=_fake_img_post):
                 resp = self.client.post(
                     reverse('explorer:building_studio', args=[self.building.pk]),
                     {'action': 'generate_atmosphere'},
                 )
-        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.status_code, 202)
         body = resp.json()
         self.assertTrue(body['ok'])
-        self.assertEqual(body['generated'], ['sunset', 'night'])
-        self.assertTrue(body['sunset_url'])
-        self.assertTrue(body['night_url'])
+        self.assertEqual(body['status'], 'SUCCEEDED')
+        self.assertEqual(body['result']['generated'], ['sunset', 'night'])
+        self.assertTrue(body['result']['sunset_url'])
+        self.assertTrue(body['result']['night_url'])
+        poll = self.client.get(reverse('explorer:job_status', args=[body['job_id']]))
+        self.assertEqual(poll.status_code, 200)
+        self.assertEqual(poll.json()['result']['generated'], ['sunset', 'night'])
 
         pres_html = self.client.get(reverse('explorer:building_view', args=[self.building.pk])).content.decode('utf-8')
         self.assertIn('sunset_render_url', pres_html)
@@ -650,12 +658,15 @@ class ExplorerTests(TestCase):
         self.assertEqual(angles[1]['floors'], {})
         self.assertEqual(FloorExplorer.objects.get(building_explorer=exp, floor_number=1).facade_polygon[0], [50, 10])
 
-        # AI detection for one view only writes that view's overlay.
+        # AI detection for one view only writes that view's overlay (via background job).
         fake_faces = {'faces': [{'tl': [10, 20], 'tr': [60, 22], 'br': [60, 70], 'bl': [10, 68]}], 'camera_view': 'x', 'notes': ''}
-        with patch('explorer.services.spatial_matcher.ai_vision.detect_facade_and_faces_with_ai', return_value=fake_faces):
-            ai = self.client.post(studio_url, {'action': 'ai_analyze_facade', 'view_path': v3_path})
-        self.assertEqual(ai.status_code, 200)
-        self.assertEqual(set(ai.json()['floors'].keys()), {'1', '2', '3'})
+        with override_settings(CELERY_TASK_ALWAYS_EAGER=True):
+            with patch('explorer.services.spatial_matcher.ai_vision.detect_facade_and_faces_with_ai', return_value=fake_faces):
+                ai = self.client.post(studio_url, {'action': 'ai_analyze_facade', 'view_path': v3_path})
+        self.assertEqual(ai.status_code, 202)
+        ai_body = ai.json()
+        self.assertEqual(ai_body['status'], 'SUCCEEDED')
+        self.assertEqual(set(ai_body['result']['floors'].keys()), {'1', '2', '3'})
         exp.refresh_from_db()
         self.assertIn(v3_path, exp.view_overlays)
         self.assertEqual(FloorExplorer.objects.get(building_explorer=exp, floor_number=1).facade_polygon[0], [50, 10])
@@ -667,3 +678,91 @@ class ExplorerTests(TestCase):
         pres = self.client.get(reverse('explorer:building_view', args=[self.building.pk])).content.decode('utf-8')
         self.assertIn('floorPoly(fl)', pres)
         self.assertIn('activeViewSelectable', pres)
+
+    def test_async_ai_job_queue_dedup_watchdog_and_gemini_retry_fallback(self):
+        import httpx
+        from celery.exceptions import SoftTimeLimitExceeded
+        from django.utils import timezone
+        from explorer.models import ExplorerAIJob
+        from explorer.tasks import run_facade_ai_job, run_pdf_extraction_job
+
+        exp = BuildingExplorer.objects.create(building=self.building, is_published=True)
+        exp.hero_render.save('hero.png', SimpleUploadedFile('hero.png', _make_png_bytes(800, 600), content_type='image/png'))
+        exp.hero_width = 800
+        exp.hero_height = 600
+        exp.save()
+
+        self.client.force_login(self.company_a)
+        studio_url = reverse('explorer:building_studio', args=[self.building.pk])
+
+        # 1. Non-eager dispatch returns HTTP 202 QUEUED and deduplicates repeat clicks
+        with override_settings(CELERY_TASK_ALWAYS_EAGER=False):
+            with patch.object(run_facade_ai_job, 'delay', return_value=SimpleNamespace(id='celery-task-1')) as m_delay:
+                with self.captureOnCommitCallbacks(execute=True):
+                    r1 = self.client.post(studio_url, {'action': 'ai_analyze_facade'})
+                self.assertEqual(r1.status_code, 202)
+                b1 = r1.json()
+                self.assertEqual(b1['status'], 'QUEUED')
+                self.assertTrue(b1['queued'])
+                m_delay.assert_called_once_with(b1['job_id'])
+
+                # Second click while still QUEUED reuses exact same job_id without double-enqueueing
+                with self.captureOnCommitCallbacks(execute=True):
+                    r2 = self.client.post(studio_url, {'action': 'ai_analyze_facade'})
+                self.assertEqual(r2.status_code, 202)
+                self.assertEqual(r2.json()['job_id'], b1['job_id'])
+                self.assertEqual(m_delay.call_count, 1)
+
+        job_id = b1['job_id']
+
+        # 2. Cross-tenant isolation on job polling URL
+        self.client.force_login(self.company_b)
+        self.assertEqual(self.client.get(reverse('explorer:job_status', args=[job_id])).status_code, 404)
+
+        # 3. Stale-job watchdog transitions expired QUEUED/RUNNING jobs to FAILED on poll
+        self.client.force_login(self.company_a)
+        ExplorerAIJob.objects.filter(pk=job_id).update(
+            updated_at=timezone.now() - datetime.timedelta(minutes=10),
+        )
+        stale_poll = self.client.get(reverse('explorer:job_status', args=[job_id]))
+        self.assertEqual(stale_poll.status_code, 200)
+        self.assertEqual(stale_poll.json()['status'], 'FAILED')
+        self.assertIn('timed out', stale_poll.json()['error'].lower())
+
+        # 4. SoftTimeLimitExceeded during PDF extraction cleanly marks job + explorer FAILED
+        exp.source_pdf.save('album.pdf', SimpleUploadedFile('album.pdf', b'%PDF-1.4\n%eof', content_type='application/pdf'))
+        pdf_job = ExplorerAIJob.objects.create(
+            company=self.company_a,
+            building_explorer=exp,
+            job_type=ExplorerAIJob.JOB_PDF_EXTRACT,
+            status=ExplorerAIJob.STATUS_QUEUED,
+        )
+        with patch('explorer.tasks.extract_building_from_pdf', side_effect=SoftTimeLimitExceeded()):
+            run_pdf_extraction_job.apply(args=[str(pdf_job.pk)])
+        pdf_job.refresh_from_db()
+        exp.refresh_from_db()
+        self.assertEqual(pdf_job.status, ExplorerAIJob.STATUS_FAILED)
+        self.assertEqual(exp.extraction_status, BuildingExplorer.STATUS_FAILED)
+
+        # 5. Gemini HTTP retry + Pro -> Flash fallback on ReadTimeout / 503
+        ok_flash_resp = SimpleNamespace(
+            status_code=200,
+            text='ok',
+            json=lambda: {
+                'candidates': [{'content': {'parts': [{'text': json.dumps({'ok_model': 'flash'})}]}}]
+            },
+        )
+        err_503_resp = SimpleNamespace(status_code=503, text='Service Unavailable')
+        with override_settings(GEMINI_API_KEY='fake-gemini-key', GEMINI_PRO_MODEL='gemini-pro-x', GEMINI_MODEL='gemini-flash-x'):
+            with patch('explorer.services.ai_vision.time.sleep') as m_sleep:
+                with patch(
+                    'explorer.services.ai_vision.httpx.post',
+                    side_effect=[httpx.ReadTimeout('timeout'), err_503_resp, ok_flash_resp],
+                ) as m_post:
+                    out = ai_vision.call_gemini_json([('frame', _make_png_bytes(300, 200))], 'Return JSON', use_pro=True)
+        self.assertEqual(out, {'ok_model': 'flash'})
+        self.assertEqual(m_post.call_count, 3)
+        self.assertIn('gemini-pro-x', m_post.call_args_list[0].args[0])
+        self.assertIn('gemini-pro-x', m_post.call_args_list[1].args[0])
+        self.assertIn('gemini-flash-x', m_post.call_args_list[2].args[0])
+        self.assertEqual(m_sleep.call_count, 1)

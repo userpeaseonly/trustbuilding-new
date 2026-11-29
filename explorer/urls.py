@@ -10,6 +10,7 @@ urlpatterns = [
     path('complex/create/', views.explorer_complex_create, name='complex_create'),
     path('complex/<int:pk>/', views.explorer_complex_view, name='complex_view'),
     path('complex/<int:pk>/studio/', views.explorer_complex_studio, name='complex_studio'),
+    path('jobs/<uuid:job_id>/', views.explorer_job_status, name='job_status'),
 
     # Public read-only presentation routes (requires is_published=True and public_share_enabled=True)
     path('s/building/<uuid:token>/', views.public_building_view, name='public_building_view'),

@@ -27,7 +27,7 @@
               <option :value="b.id" x-text="b.name + (b.block_number ? ' (Block ' + b.block_number + ')' : '')"></option>
             </template>
           </select>
-          <button type="button" @click="runAiBlockMatch()" :disabled="aiRunning"
+          <button type="button" @click="runAiBlockMatch()" :disabled="aiRunning || Boolean(activeJob)"
                   class="px-3 py-1.5 rounded-lg text-xs font-bold bg-gradient-to-r from-emerald-600 to-indigo-600 hover:from-emerald-700 hover:to-indigo-700 text-white shadow-xs transition disabled:opacity-60">
             <span x-show="!aiRunning">✨ {% trans "AI Auto-Match Blocks" %}</span>
             <span x-show="aiRunning" x-cloak>{% trans "Analyzing Masterplan & Key-Maps..." %}</span>
@@ -53,6 +53,18 @@
         </button>
       </div>
 
+      <div x-show="activeJob" x-cloak class="bg-indigo-50 border border-indigo-200 rounded-xl px-3.5 py-2.5 space-y-1.5">
+        <div class="flex items-center justify-between gap-2 text-xs font-bold text-indigo-900">
+          <span class="flex items-center gap-2">
+            <span class="inline-block w-2 h-2 rounded-full bg-indigo-600 animate-ping"></span>
+            <span x-text="activeJob?.step_message || '{% trans 'Matching blocks in background...' %}'"></span>
+          </span>
+          <span class="tabular-nums text-indigo-700" x-text="(activeJob?.progress || 0) + '%'"></span>
+        </div>
+        <div class="w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden">
+          <div class="h-full bg-indigo-600 transition-all duration-300" :style="`width: ${Math.max(6, activeJob?.progress || 0)}%`"></div>
+        </div>
+      </div>
       <p x-show="statusMsg" x-cloak class="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2" x-text="statusMsg"></p>
       <p x-show="errorMsg" x-cloak class="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2" x-text="errorMsg"></p>
 
@@ -196,6 +208,8 @@ function complexStudioApp() {
     dragState: null,
     saving: false,
     aiRunning: false,
+    activeJob: null,
+    _pollTimer: null,
     statusMsg: '',
     errorMsg: '',
 
@@ -203,6 +217,51 @@ function complexStudioApp() {
       const el = document.getElementById('complex-studio-payload');
       this.data = el ? JSON.parse(el.textContent) : { buildings: [], hotspots: [] };
       if (this.data.buildings.length) this.selectedBuildingId = String(this.data.buildings[0].id);
+      if (this.data.active_job && this.data.active_job.queued) {
+        this.activeJob = this.data.active_job;
+        this.aiRunning = true;
+        this.pollJob(this.data.active_job.job_id);
+      }
+    },
+
+    jobUrl(jobId) {
+      return (this.data.job_url_template || '/explorer/jobs/00000000-0000-0000-0000-000000000000/')
+        .replace('00000000-0000-0000-0000-000000000000', jobId);
+    },
+
+    applyCompletedJob(job) {
+      const res = job?.result || {};
+      this.activeJob = null;
+      this.aiRunning = false;
+      this.data.hotspots = res.hotspots || [];
+      this.selectedIdx = this.data.hotspots.length ? 0 : null;
+      this.statusMsg = `AI matched ${res.saved} building blocks!` + (res.compass_angle !== null && res.compass_angle !== undefined ? ` North synced: ${res.compass_angle}°.` : '');
+    },
+
+    pollJob(jobId) {
+      if (this._pollTimer) clearTimeout(this._pollTimer);
+      const tick = async () => {
+        try {
+          const resp = await fetch(this.jobUrl(jobId), { headers: { 'Accept': 'application/json' } });
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const job = await resp.json();
+          if (job.status === 'SUCCEEDED') {
+            this.applyCompletedJob(job);
+            return;
+          }
+          if (job.status === 'FAILED') {
+            this.errorMsg = job.error || '{% trans "AI block detection failed." %}';
+            this.activeJob = null;
+            this.aiRunning = false;
+            return;
+          }
+          this.activeJob = job;
+        } catch (err) {
+          // Keep polling on transient network blips
+        }
+        this._pollTimer = setTimeout(tick, 1800);
+      };
+      this._pollTimer = setTimeout(tick, 1200);
     },
 
     polyStr(pts) { return (pts || []).map(p => `${p[0]},${p[1]}`).join(' '); },
@@ -273,18 +332,27 @@ function complexStudioApp() {
           headers: { 'X-CSRFToken': getComplexCsrf() },
           body: fd,
         });
-        const res = await resp.json();
-        if (resp.ok && res.ok) {
-          this.data.hotspots = res.hotspots || [];
-          this.selectedIdx = this.data.hotspots.length ? 0 : null;
-          this.statusMsg = `AI matched ${res.saved} building blocks!` + (res.compass_angle !== null && res.compass_angle !== undefined ? ` North synced: ${res.compass_angle}°.` : '');
-        } else {
-          this.errorMsg = res.error || '{% trans "AI block detection unavailable." %}';
+        const job = await resp.json();
+        if (!resp.ok) {
+          this.errorMsg = job.error || '{% trans "AI block detection unavailable." %}';
+          this.aiRunning = false;
+          this.activeJob = null;
+          return;
+        }
+        if (job.status === 'SUCCEEDED') {
+          this.applyCompletedJob(job);
+        } else if (job.status === 'FAILED') {
+          this.errorMsg = job.error || '{% trans "AI block detection unavailable." %}';
+          this.aiRunning = false;
+          this.activeJob = null;
+        } else if (job.job_id) {
+          this.activeJob = job;
+          this.pollJob(job.job_id);
         }
       } catch (err) {
         this.errorMsg = '{% trans "Network error during AI block matching." %}';
-      } finally {
         this.aiRunning = false;
+        this.activeJob = null;
       }
     },
 

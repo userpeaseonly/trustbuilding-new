@@ -2,7 +2,9 @@ import base64
 import json
 import logging
 import os
+import random
 import re
+import time
 
 import cv2
 import httpx
@@ -51,6 +53,51 @@ def _get_gemini_image_config():
     img_model = getattr(settings, 'GEMINI_IMAGE_MODEL', 'gemini-3.1-flash-image') or 'gemini-3.1-flash-image'
     timeout = max(90, int(getattr(settings, 'GEMINI_TIMEOUT_SECONDS', 120)))
     return api_key, img_model, timeout
+
+
+_TRANSIENT_HTTP_CODES = {408, 429, 500, 502, 503, 504}
+
+
+def _post_gemini_with_retry(
+    url: str,
+    headers: dict,
+    body: dict,
+    *,
+    read_timeout: float = 70.0,
+    max_attempts: int = 2,
+    retry_delay: float = 1.5,
+):
+    """POST to Gemini with explicit connect/read timeouts and exponential backoff on transient failures."""
+    timeout = httpx.Timeout(connect=10.0, read=float(read_timeout), write=20.0, pool=10.0)
+    last_resp = None
+    for attempt in range(max_attempts):
+        try:
+            resp = httpx.post(url, headers=headers, json=body, timeout=timeout)
+            last_resp = resp
+            if resp.status_code == 200 or resp.status_code not in _TRANSIENT_HTTP_CODES:
+                return resp
+            logger.warning(
+                "Gemini transient HTTP %s on attempt %s/%s: %s",
+                resp.status_code,
+                attempt + 1,
+                max_attempts,
+                resp.text[:250],
+            )
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            logger.warning(
+                "Gemini transport/timeout error on attempt %s/%s: %s",
+                attempt + 1,
+                max_attempts,
+                exc,
+            )
+            last_resp = None
+        except Exception as exc:
+            logger.warning("Gemini API call failed cleanly: %s", exc)
+            return None
+
+        if attempt + 1 < max_attempts:
+            time.sleep(retry_delay * (2 ** attempt) + random.uniform(0.0, 0.4))
+    return last_resp
 
 
 def generate_atmosphere_render_with_ai(hero_bytes: bytes, mode: str) -> bytes | None:
@@ -114,14 +161,16 @@ def generate_atmosphere_render_with_ai(hero_bytes: bytes, mode: str) -> bytes | 
             },
         }
         try:
-            resp = httpx.post(
+            resp = _post_gemini_with_retry(
                 url,
                 headers={'Content-Type': 'application/json', 'x-goog-api-key': api_key},
-                json=body,
-                timeout=timeout,
+                body=body,
+                read_timeout=min(85.0, float(timeout)),
+                max_attempts=2,
             )
-            if resp.status_code != 200:
-                logger.warning("Gemini image API %s HTTP %s: %s", mdl, resp.status_code, resp.text[:250])
+            if not resp or resp.status_code != 200:
+                if resp:
+                    logger.warning("Gemini image API %s HTTP %s: %s", mdl, resp.status_code, resp.text[:250])
                 continue
             cands = resp.json().get('candidates') or []
             if not cands:
@@ -200,9 +249,6 @@ def call_gemini_json(
     if not api_key:
         return None
 
-    model = pro_model if use_pro else flash_model
-    url = f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
-
     parts = [{'text': prompt_text}]
     for label, raw_bytes in image_items:
         if not raw_bytes:
@@ -217,48 +263,59 @@ def call_gemini_json(
             }
         })
 
-    # Gemini 3/4 includes thinking tokens in maxOutputTokens; ensure plenty of headroom so JSON is never truncated
-    effective_max = max(int(max_tokens), 8192) if '2.5' not in model else int(max_tokens)
-    gen_cfg = {
-        'temperature': 0.1,
-        'maxOutputTokens': effective_max,
-        'responseMimeType': 'application/json',
-    }
-    # Gemini 2.5 accepts numeric `thinkingBudget`; Gemini 3/4 use `thinkingLevel` ("LOW"/"MEDIUM"/"HIGH")
-    if '2.5' in model:
-        if thinking_budget is not None:
-            gen_cfg['thinkingConfig'] = {'thinkingBudget': int(thinking_budget)}
-    elif thinking_level:
-        gen_cfg['thinkingConfig'] = {'thinkingLevel': str(thinking_level).upper()}
-    elif thinking_budget is not None:
-        lvl = 'LOW' if thinking_budget == 0 else ('MEDIUM' if thinking_budget <= 2048 else 'HIGH')
-        gen_cfg['thinkingConfig'] = {'thinkingLevel': lvl}
+    models_to_try = [pro_model, flash_model] if (use_pro and pro_model != flash_model) else ([pro_model] if use_pro else [flash_model])
+    read_to = min(75.0, float(timeout))
+    headers = {'Content-Type': 'application/json', 'x-goog-api-key': api_key}
 
-    body = {
-        'contents': [{'role': 'user', 'parts': parts}],
-        'generationConfig': gen_cfg,
-    }
+    for mdl in models_to_try:
+        url = f'https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent'
+        # Gemini 3/4 includes thinking tokens in maxOutputTokens; ensure plenty of headroom so JSON is never truncated
+        effective_max = max(int(max_tokens), 8192) if '2.5' not in mdl else int(max_tokens)
+        gen_cfg = {
+            'temperature': 0.1,
+            'maxOutputTokens': effective_max,
+            'responseMimeType': 'application/json',
+        }
+        # Gemini 2.5 accepts numeric `thinkingBudget`; Gemini 3/4 use `thinkingLevel` ("LOW"/"MEDIUM"/"HIGH")
+        if '2.5' in mdl:
+            if thinking_budget is not None:
+                gen_cfg['thinkingConfig'] = {'thinkingBudget': int(thinking_budget)}
+        elif thinking_level:
+            gen_cfg['thinkingConfig'] = {'thinkingLevel': str(thinking_level).upper()}
+        elif thinking_budget is not None:
+            lvl = 'LOW' if thinking_budget == 0 else ('MEDIUM' if thinking_budget <= 2048 else 'HIGH')
+            gen_cfg['thinkingConfig'] = {'thinkingLevel': lvl}
 
-    try:
-        resp = httpx.post(
-            url,
-            headers={'Content-Type': 'application/json', 'x-goog-api-key': api_key},
-            json=body,
-            timeout=timeout,
-        )
-        if resp.status_code != 200:
-            logger.warning("Gemini API HTTP %s: %s", resp.status_code, resp.text[:300])
-            return None
-        payload = resp.json()
-        candidates = payload.get('candidates') or []
-        if not candidates:
-            return None
-        c_parts = (candidates[0].get('content') or {}).get('parts') or []
-        text_chunks = [p.get('text', '') for p in c_parts if isinstance(p, dict) and p.get('text')]
-        return _extract_json_object('\n'.join(text_chunks))
-    except Exception as exc:
-        logger.warning("Gemini API call failed cleanly: %s", exc)
-        return None
+        body = {
+            'contents': [{'role': 'user', 'parts': parts}],
+            'generationConfig': gen_cfg,
+        }
+
+        try:
+            resp = _post_gemini_with_retry(
+                url,
+                headers=headers,
+                body=body,
+                read_timeout=read_to,
+                max_attempts=2,
+            )
+            if not resp or resp.status_code != 200:
+                if resp:
+                    logger.warning("Gemini API (%s) HTTP %s: %s", mdl, resp.status_code, resp.text[:300])
+                continue
+            payload = resp.json()
+            candidates = payload.get('candidates') or []
+            if not candidates:
+                continue
+            c_parts = (candidates[0].get('content') or {}).get('parts') or []
+            text_chunks = [p.get('text', '') for p in c_parts if isinstance(p, dict) and p.get('text')]
+            parsed = _extract_json_object('\n'.join(text_chunks))
+            if parsed:
+                return parsed
+        except Exception as exc:
+            logger.warning("Gemini API call (%s) failed cleanly: %s", mdl, exc)
+
+    return None
 
 
 def _call_deepseek_vision_json(

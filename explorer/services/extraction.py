@@ -162,6 +162,7 @@ def auto_detect_facade_bands_and_faces(
     render_bgr: np.ndarray,
     floor_count: int,
     *,
+    allow_ai: bool = True,
     building_label: str = '',
     keymap_bytes: bytes | None = None,
     genplan_bytes: bytes | None = None,
@@ -169,22 +170,25 @@ def auto_detect_facade_bands_and_faces(
 ) -> tuple[dict[int, list[list[float]]], list[dict]]:
     """
     Estimate exterior building facade bounds (key-map & genplan guided multi-face Gemini detection
-    when configured, OpenCV architectural edge-envelope fallback otherwise) and slice into floor bands.
+    when configured and `allow_ai=True`, OpenCV architectural edge-envelope fallback otherwise)
+    and slice into floor bands.
     """
     h, w = render_bgr.shape[:2]
-    try:
-        scale = min(1.0, 1600.0 / max(h, w))
-        small = cv2.resize(render_bgr, (int(w * scale), int(h * scale))) if scale < 1.0 else render_bgr
-        ai_faces = ai_vision.detect_facade_and_faces_with_ai(
-            _encode_png_bytes(small),
-            floor_count,
-            building_label=building_label,
-            keymap_bytes=keymap_bytes,
-            genplan_bytes=genplan_bytes,
-            complex_buildings=complex_buildings,
-        )
-    except Exception:
-        ai_faces = None
+    ai_faces = None
+    if allow_ai:
+        try:
+            scale = min(1.0, 1600.0 / max(h, w))
+            small = cv2.resize(render_bgr, (int(w * scale), int(h * scale))) if scale < 1.0 else render_bgr
+            ai_faces = ai_vision.detect_facade_and_faces_with_ai(
+                _encode_png_bytes(small),
+                floor_count,
+                building_label=building_label,
+                keymap_bytes=keymap_bytes,
+                genplan_bytes=genplan_bytes,
+                complex_buildings=complex_buildings,
+            )
+        except Exception:
+            ai_faces = None
 
     if ai_faces and ai_faces.get('faces'):
         faces = ai_faces['faces']
@@ -938,7 +942,12 @@ def apply_floor_plan_extraction(
 
 
 @transaction.atomic
-def extract_building_from_pdf(building_explorer: BuildingExplorer, pdf_path: str) -> dict:
+def extract_building_from_pdf(
+    building_explorer: BuildingExplorer,
+    pdf_path: str,
+    *,
+    progress_cb=None,
+) -> dict:
     """
     Run the full end-to-end PDF album extraction for a BuildingExplorer:
       1. Classify cover / masterplan / floor plans / 3D renders
@@ -946,15 +955,21 @@ def extract_building_from_pdf(building_explorer: BuildingExplorer, pdf_path: str
       3. Generate horizontal/perspective floor facade bands on hero render
       4. Segment & match all floor plans (1..floor_count) against DB apartments
     """
+    def _progress(pct: int, msg: str):
+        if callable(progress_cb):
+            progress_cb(int(pct), str(msg)[:255])
+
     building = building_explorer.building
     building_explorer.extraction_status = BuildingExplorer.STATUS_PROCESSING
     building_explorer.save(update_fields=['extraction_status', 'updated_at'])
 
     try:
+        _progress(8, "Classifying PDF album pages...")
         classification = classify_pdf_pages(pdf_path, expected_floors=building.floor_count)
 
         with tempfile.TemporaryDirectory() as td:
             # 1. Extract render images and choose hero render (highest street-level sky score)
+            _progress(16, "Extracting exterior 3D renders & masterplan...")
             render_candidates = []
             extra_renders = []
 
@@ -1009,6 +1024,7 @@ def extract_building_from_pdf(building_explorer: BuildingExplorer, pdf_path: str
                     })
 
             building_explorer.extra_renders = extra_renders
+            building_explorer.view_overlays = {}
 
             # 2. Extract floor plans, polygons & corner key-map (before Hero Render selection so AI knows which block this is!)
             floor_results = {}
@@ -1016,7 +1032,10 @@ def extract_building_from_pdf(building_explorer: BuildingExplorer, pdf_path: str
             keymap_rel = ''
             keymap_bytes = None
 
-            for pnum, floors in sorted(classification['floor_pages'].items()):
+            floor_items = sorted(classification['floor_pages'].items())
+            total_fp = max(1, len(floor_items))
+            for fp_idx, (pnum, floors) in enumerate(floor_items, start=1):
+                _progress(25 + int(35 * fp_idx / total_fp), f"Extracting floor plan page {fp_idx}/{total_fp}...")
                 fp_prefix = os.path.join(td, f'fp_{pnum}')
                 subprocess.check_call(
                     ['pdftoppm', '-r', '140', '-f', str(pnum), '-l', str(pnum), '-singlefile', '-png', pdf_path, fp_prefix],
@@ -1044,6 +1063,7 @@ def extract_building_from_pdf(building_explorer: BuildingExplorer, pdf_path: str
                 all_covered_floors.update(floors)
 
             # 3. Choose best Hero Render for THIS target block (Key-Map guided comparative AI selection)
+            _progress(70, "Selecting best exterior render for this block...")
             b_label = f"{building.name} (Block {building.block_number})" if building.block_number else building.name
             siblings = [
                 {'id': sb.pk, 'name': sb.name, 'block_number': sb.block_number or '', 'floor_count': sb.floor_count}
@@ -1070,6 +1090,7 @@ def extract_building_from_pdf(building_explorer: BuildingExplorer, pdf_path: str
                 building_explorer.hero_height = hh
 
             # 4. Assign target-isolated multi-face floor bands + extract glass windows & foreground foliage cutout
+            _progress(86, "Detecting facade floor bands & window glass...")
             if hero_bgr is not None:
                 bands, faces = auto_detect_facade_bands_and_faces(
                     hero_bgr,
@@ -1092,15 +1113,10 @@ def extract_building_from_pdf(building_explorer: BuildingExplorer, pdf_path: str
                 ai_meta['masterplan_path'] = masterplan_rel
             ai_meta['windows_by_floor'] = win_canopy['windows_by_floor']
             ai_meta['canopy_path'] = win_canopy['canopy_path']
+            ai_meta.pop('sunset_hero_path', None)
+            ai_meta.pop('night_hero_path', None)
             building_explorer.ai_metadata = ai_meta
             building_explorer.save(update_fields=['ai_metadata'])
-
-            if hero_bgr is not None and building_explorer.atmosphere_enabled and ai_vision.get_ai_provider_status().get('gemini_ready'):
-                try:
-                    from explorer.services.spatial_matcher import generate_building_atmosphere_renders
-                    generate_building_atmosphere_renders(building_explorer, save_model=True)
-                except Exception as exc:
-                    logger.warning("AI atmosphere generation skipped cleanly during PDF extract: %s", exc)
 
             for fl in range(1, building.floor_count + 1):
                 floor_exp, _ = FloorExplorer.objects.get_or_create(
@@ -1124,6 +1140,7 @@ def extract_building_from_pdf(building_explorer: BuildingExplorer, pdf_path: str
         building_explorer.extraction_status = BuildingExplorer.STATUS_READY
         building_explorer.extraction_summary = summary
         building_explorer.save()
+        _progress(100, "PDF extraction complete!")
         return summary
 
     except Exception as exc:

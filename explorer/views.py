@@ -26,6 +26,7 @@ from explorer.models import (
     BuildingExplorer,
     ComplexBuildingHotspot,
     ComplexExplorer,
+    ExplorerAIJob,
     FloorExplorer,
 )
 from explorer.services import ai_vision
@@ -39,11 +40,18 @@ from explorer.services.extraction import (
     slice_facade_into_floors,
 )
 from explorer.services.spatial_matcher import (
-    analyze_view_overlay,
-    auto_analyze_building_facade,
-    auto_detect_complex_blocks,
     extract_facade_windows_and_canopy,
-    generate_building_atmosphere_renders,
+)
+from explorer.tasks import (
+    enqueue_ai_job,
+    expire_stale_jobs,
+    get_active_job,
+    get_or_create_ai_job,
+    run_atmosphere_ai_job,
+    run_complex_blocks_ai_job,
+    run_facade_ai_job,
+    run_pdf_extraction_job,
+    serialize_ai_job,
 )
 from users.permissions import get_safe_redirect_for_user, has_permission, require_permission
 
@@ -630,6 +638,17 @@ def _valid_polygon(pts) -> list[list[float]] | None:
 
 @login_required
 @require_permission('edit_buildings')
+def explorer_job_status(request, job_id):
+    """Fast polling endpoint returning live progress/result for a queued Explorer AI/PDF job."""
+    _reject_pure_customer(request.user)
+    company = get_user_company(request.user)
+    expire_stale_jobs(company=company)
+    job = get_object_or_404(ExplorerAIJob, pk=job_id, company=company)
+    return JsonResponse(serialize_ai_job(job))
+
+
+@login_required
+@require_permission('edit_buildings')
 def explorer_building_studio(request, building_pk):
     """Self-service Visual Setup Studio for one building (PDF auto-extract + facade slicer + polygon editor)."""
     _reject_pure_customer(request.user)
@@ -643,27 +662,29 @@ def explorer_building_studio(request, building_pk):
 
         if action == 'upload_pdf':
             up = request.FILES.get('source_pdf')
+            is_async = request.POST.get('async_job') == '1' or request.headers.get('x-requested-with') == 'XMLHttpRequest'
             if not up or not up.name.lower().endswith('.pdf'):
+                if is_async:
+                    return JsonResponse({'ok': False, 'error': _("Please upload a valid .pdf architectural album.")}, status=400)
                 messages.error(request, _("Please upload a valid .pdf architectural album."))
                 return redirect('explorer:building_studio', building_pk=building.pk)
-            explorer_obj.source_pdf.save(f'b{building.pk}_album.pdf', up, save=True)
-            with tempfile.NamedTemporaryFile(suffix='.pdf', delete=True) as tmp:
-                with explorer_obj.source_pdf.open('rb') as src:
-                    for chunk in src.chunks():
-                        tmp.write(chunk)
-                tmp.flush()
-                try:
-                    summary = extract_building_from_pdf(explorer_obj, tmp.name)
-                    messages.success(
-                        request,
-                        _("Extracted %(floors)s floors and matched %(matched)s/%(expected)s apartments!") % {
-                            'floors': len(summary.get('floors_extracted', [])),
-                            'matched': summary.get('matched_apartments', 0),
-                            'expected': summary.get('expected_apartments', 0),
-                        },
-                    )
-                except Exception as exc:
-                    messages.error(request, _("PDF extraction failed: %(err)s") % {'err': exc})
+
+            job, created = get_or_create_ai_job(
+                company=company,
+                job_type=ExplorerAIJob.JOB_PDF_EXTRACT,
+                building_explorer=explorer_obj,
+                initial_message=_("Queued PDF album extraction..."),
+            )
+            if created:
+                explorer_obj.source_pdf.save(f'b{building.pk}_album.pdf', up, save=False)
+                explorer_obj.extraction_status = BuildingExplorer.STATUS_PROCESSING
+                explorer_obj.extraction_summary = {}
+                explorer_obj.save()
+                enqueue_ai_job(job, run_pdf_extraction_job)
+
+            if is_async:
+                return JsonResponse(serialize_ai_job(job), status=202)
+            messages.info(request, _("PDF album queued for background extraction."))
             return redirect('explorer:building_studio', building_pk=building.pk)
 
         if action == 'upload_render':
@@ -683,7 +704,7 @@ def explorer_building_studio(request, building_pk):
 
                 has_bands = explorer_obj.floors.exclude(facade_polygon=[]).exists()
                 if not has_bands or request.POST.get('re_slice') == '1':
-                    bands, faces = auto_detect_facade_bands_and_faces(img_bgr, building.floor_count)
+                    bands, faces = auto_detect_facade_bands_and_faces(img_bgr, building.floor_count, allow_ai=False)
                     explorer_obj.facade_faces = faces
                     for fe in explorer_obj.floors.all():
                         if fe.floor_number in bands:
@@ -703,11 +724,6 @@ def explorer_building_studio(request, building_pk):
                 meta.pop('night_hero_path', None)
                 explorer_obj.ai_metadata = meta
                 explorer_obj.save(update_fields=['facade_faces', 'ai_metadata', 'updated_at'])
-                if explorer_obj.atmosphere_enabled and ai_vision.get_ai_provider_status().get('gemini_ready'):
-                    try:
-                        generate_building_atmosphere_renders(explorer_obj, save_model=True)
-                    except Exception:
-                        pass
                 messages.success(request, _("Exterior render updated!"))
             except Exception as exc:
                 messages.error(request, _("Invalid render image: %(err)s") % {'err': exc})
@@ -725,7 +741,7 @@ def explorer_building_studio(request, building_pk):
                     explorer_obj.hero_height, explorer_obj.hero_width = img_bgr.shape[:2]
                     explorer_obj.save()
                     if request.POST.get('re_slice') == '1':
-                        bands, faces = auto_detect_facade_bands_and_faces(img_bgr, building.floor_count)
+                        bands, faces = auto_detect_facade_bands_and_faces(img_bgr, building.floor_count, allow_ai=False)
                         explorer_obj.facade_faces = faces
                         for fe in explorer_obj.floors.all():
                             if fe.floor_number in bands:
@@ -745,33 +761,52 @@ def explorer_building_studio(request, building_pk):
                     meta.pop('night_hero_path', None)
                     explorer_obj.ai_metadata = meta
                     explorer_obj.save(update_fields=['facade_faces', 'ai_metadata', 'updated_at'])
-                    if explorer_obj.atmosphere_enabled and ai_vision.get_ai_provider_status().get('gemini_ready'):
-                        try:
-                            generate_building_atmosphere_renders(explorer_obj, save_model=True)
-                        except Exception:
-                            pass
                     messages.success(request, _("Hero render switched cleanly."))
             return redirect('explorer:building_studio', building_pk=building.pk)
 
         if action == 'ai_analyze_facade':
             view_path = request.POST.get('view_path', '').strip()
             if view_path:
-                res = analyze_view_overlay(explorer_obj, view_path)
-                return JsonResponse(res, status=200 if res.get('ok') else 400)
-            res = auto_analyze_building_facade(explorer_obj)
-            if res.get('ok'):
-                bands_out = {
-                    str(fe.floor_number): fe.facade_polygon
-                    for fe in explorer_obj.floors.order_by('floor_number')
-                }
-                res['floors'] = bands_out
-                res['facade_faces'] = explorer_obj.facade_faces or []
-                return JsonResponse(res)
-            return JsonResponse(res, status=400)
+                valid_paths = {er.get('path') for er in (explorer_obj.extra_renders or []) if er.get('sky_score', 0) >= 0}
+                if view_path not in valid_paths or not default_storage.exists(view_path):
+                    return JsonResponse({'ok': False, 'error': _("Unknown or missing view image.")}, status=400)
+                job, created = get_or_create_ai_job(
+                    company=company,
+                    job_type=ExplorerAIJob.JOB_VIEW_AI,
+                    building_explorer=explorer_obj,
+                    params={'view_path': view_path},
+                    initial_message=_("Queued Spatial AI detection for camera angle..."),
+                )
+            else:
+                if not explorer_obj.hero_render or not default_storage.exists(explorer_obj.hero_render.name):
+                    return JsonResponse({'ok': False, 'error': _("Upload or extract an exterior render first.")}, status=400)
+                job, created = get_or_create_ai_job(
+                    company=company,
+                    job_type=ExplorerAIJob.JOB_FACADE_AI,
+                    building_explorer=explorer_obj,
+                    initial_message=_("Queued Spatial AI facade detection..."),
+                )
+            if created:
+                enqueue_ai_job(job, run_facade_ai_job)
+            return JsonResponse(serialize_ai_job(job), status=202)
 
         if action == 'generate_atmosphere':
-            res = generate_building_atmosphere_renders(explorer_obj)
-            return JsonResponse(res, status=200 if res.get('ok') else 400)
+            if not explorer_obj.hero_render or not default_storage.exists(explorer_obj.hero_render.name):
+                return JsonResponse({'ok': False, 'error': _("Upload or extract a Hero exterior render first.")}, status=400)
+            if not ai_vision.get_ai_provider_status().get('gemini_ready'):
+                return JsonResponse(
+                    {'ok': False, 'needs_key': True, 'error': _("GEMINI_API_KEY is required to generate AI Sunset & Night renders.")},
+                    status=400,
+                )
+            job, created = get_or_create_ai_job(
+                company=company,
+                job_type=ExplorerAIJob.JOB_ATMOSPHERE_AI,
+                building_explorer=explorer_obj,
+                initial_message=_("Queued AI Sunset & Night rendering..."),
+            )
+            if created:
+                enqueue_ai_job(job, run_atmosphere_ai_job)
+            return JsonResponse(serialize_ai_job(job), status=202)
 
         if action == 'save_view_bands':
             view_path = request.POST.get('view_path', '').strip()
@@ -1032,6 +1067,9 @@ def explorer_building_studio(request, building_pk):
         if er.get('path') and er.get('sky_score', 0) >= 0 and default_storage.exists(er.get('path'))
     ]
     studio_data['extra_renders'] = extra_renders
+    active_job = get_active_job(building_explorer=explorer_obj)
+    studio_data['active_job'] = serialize_ai_job(active_job) if active_job else None
+    studio_data['job_url_template'] = reverse('explorer:job_status', args=['00000000-0000-0000-0000-000000000000'])
 
     public_url = (
         request.build_absolute_uri(reverse('explorer:public_building_view', args=[explorer_obj.share_token]))
@@ -1164,9 +1202,23 @@ def explorer_complex_studio(request, pk):
             return redirect('explorer:complex_studio', pk=complex_obj.pk)
 
         if action == 'ai_detect_blocks':
-            res = auto_detect_complex_blocks(complex_obj)
-            status_code = 200 if res.get('ok') else (400 if not res.get('needs_key') else 422)
-            return JsonResponse(res, status=status_code)
+            if not complex_obj.masterplan_image or not default_storage.exists(complex_obj.masterplan_image.name):
+                return JsonResponse({'ok': False, 'error': _("Masterplan/aerial image is required before AI block detection.")}, status=400)
+            ai_status = ai_vision.get_ai_provider_status()
+            if not ai_status['gemini_ready'] and not ai_status['deepseek_ready']:
+                return JsonResponse(
+                    {'ok': False, 'needs_key': True, 'error': _("Configure GEMINI_API_KEY (or AI_ENABLED DeepSeek) to run AI block matching.")},
+                    status=422,
+                )
+            job, created = get_or_create_ai_job(
+                company=company,
+                job_type=ExplorerAIJob.JOB_COMPLEX_BLOCKS_AI,
+                complex_explorer=complex_obj,
+                initial_message=_("Queued Spatial AI block matching..."),
+            )
+            if created:
+                enqueue_ai_job(job, run_complex_blocks_ai_job)
+            return JsonResponse(serialize_ai_job(job), status=202)
 
         if action == 'save_building_hotspots':
             try:
@@ -1259,6 +1311,10 @@ def explorer_complex_studio(request, pk):
             for hs in complex_obj.building_hotspots.all()
         ],
     }
+
+    active_job = get_active_job(complex_explorer=complex_obj)
+    studio_data['active_job'] = serialize_ai_job(active_job) if active_job else None
+    studio_data['job_url_template'] = reverse('explorer:job_status', args=['00000000-0000-0000-0000-000000000000'])
 
     public_url = (
         request.build_absolute_uri(reverse('explorer:public_complex_view', args=[complex_obj.share_token]))

@@ -201,3 +201,78 @@ class ApartmentHotspot(models.Model):
     def __str__(self):
         target = self.apartment.apartment_number if self.apartment else (self.detected_label or 'Unmapped')
         return f"Floor {self.floor_explorer.floor_number} -> Apt {target}"
+
+
+class ExplorerAIJob(models.Model):
+    """Persistent background Celery job tracking for Explorer PDF & Spatial AI tasks."""
+
+    JOB_PDF_EXTRACT = 'PDF_EXTRACT'
+    JOB_FACADE_AI = 'FACADE_AI'
+    JOB_VIEW_AI = 'VIEW_AI'
+    JOB_ATMOSPHERE_AI = 'ATMOSPHERE_AI'
+    JOB_COMPLEX_BLOCKS_AI = 'COMPLEX_BLOCKS_AI'
+
+    JOB_CHOICES = [
+        (JOB_PDF_EXTRACT, _('PDF Album Extraction')),
+        (JOB_FACADE_AI, _('Facade AI Detection')),
+        (JOB_VIEW_AI, _('Camera Angle AI Detection')),
+        (JOB_ATMOSPHERE_AI, _('AI Sunset & Night Renders')),
+        (JOB_COMPLEX_BLOCKS_AI, _('Complex Block AI Matching')),
+    ]
+
+    STATUS_QUEUED = 'QUEUED'
+    STATUS_RUNNING = 'RUNNING'
+    STATUS_SUCCEEDED = 'SUCCEEDED'
+    STATUS_FAILED = 'FAILED'
+
+    STATUS_CHOICES = [
+        (STATUS_QUEUED, _('Queued')),
+        (STATUS_RUNNING, _('Running')),
+        (STATUS_SUCCEEDED, _('Succeeded')),
+        (STATUS_FAILED, _('Failed')),
+    ]
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    company = models.ForeignKey(
+        'users.CustomUser',
+        on_delete=models.CASCADE,
+        related_name='explorer_ai_jobs',
+        limit_choices_to={'is_company': True},
+    )
+    building_explorer = models.ForeignKey(
+        BuildingExplorer,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='ai_jobs',
+    )
+    complex_explorer = models.ForeignKey(
+        ComplexExplorer,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='ai_jobs',
+    )
+    job_type = models.CharField(max_length=32, choices=JOB_CHOICES)
+    status = models.CharField(max_length=16, choices=STATUS_CHOICES, default=STATUS_QUEUED)
+    progress = models.PositiveSmallIntegerField(default=0)
+    step_message = models.CharField(max_length=255, blank=True)
+    params = models.JSONField(default=dict, blank=True)
+    result = models.JSONField(default=dict, blank=True)
+    error_message = models.TextField(blank=True)
+    celery_task_id = models.CharField(max_length=100, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    finished_at = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['company', 'status', '-created_at']),
+        ]
+        verbose_name = _("Explorer AI Job")
+        verbose_name_plural = _("Explorer AI Jobs")
+
+    def __str__(self):
+        return f"{self.get_job_type_display()} ({self.status})"

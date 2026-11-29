@@ -83,6 +83,12 @@ services:
     <<: *app
     # Expand the service's env_file inside the container, not in the Compose CLI.
     command: ["sh", "-c", "exec celery -A application worker --loglevel=info --concurrency=\"$${CELERY_WORKER_CONCURRENCY:-2}\""]
+    volumes:
+      - type: bind
+        source: /var/www/trustbuilding/media
+        target: /app/media
+        bind:
+          create_host_path: false
     depends_on:
       web:
         condition: service_healthy
