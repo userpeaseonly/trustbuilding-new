@@ -444,6 +444,7 @@ def generate_building_atmosphere_renders(
     *,
     modes: tuple[str, ...] = ('sunset', 'night'),
     save_model: bool = True,
+    progress_cb=None,
 ) -> dict:
     """
     Use Gemini native image editing to generate photorealistic geometry-locked Sunset and Night renders
@@ -463,6 +464,11 @@ def generate_building_atmosphere_renders(
     for mode in modes:
         if mode not in ('sunset', 'night'):
             continue
+        if callable(progress_cb):
+            if mode == 'sunset':
+                progress_cb(35, "Generating Golden-Hour Sunset render...")
+            else:
+                progress_cb(72, "Generating Blue-Hour Night render...")
         out_bytes = ai_vision.generate_atmosphere_render_with_ai(hero_bytes, mode)
         if not out_bytes:
             continue
@@ -488,10 +494,10 @@ def generate_building_atmosphere_renders(
     }
 
 
-def analyze_view_overlay(building_explorer: BuildingExplorer, view_path: str) -> dict:
+def analyze_view_overlay(building_explorer: BuildingExplorer, view_path: str, *, progress_cb=None) -> dict:
     """
     Detect the target block's floor bands on one extra camera angle (`view_path` from `extra_renders`)
-    and store them under `view_overlays[view_path]`. The hero render is never touched.
+    and store them under `view_overlays[view_path]`. Falls back to OpenCV edge-slicing if AI fails.
     """
     valid = {er.get('path') for er in (building_explorer.extra_renders or []) if er.get('sky_score', 0) >= 0}
     if view_path not in valid or not default_storage.exists(view_path):
@@ -509,24 +515,38 @@ def analyze_view_overlay(building_explorer: BuildingExplorer, view_path: str) ->
         keymap_bytes=keymap_bytes,
         genplan_bytes=genplan_bytes,
         complex_buildings=siblings,
+        progress_cb=progress_cb,
     )
-    if not faces_res or not faces_res.get('faces'):
-        return {'ok': False, 'error': 'AI could not locate this block on the selected view. Outline the floors manually.'}
 
-    bands = slice_multiface_facade(faces_res['faces'], floor_count)
+    fallback_used = False
+    source = 'ai'
+    if faces_res and faces_res.get('faces'):
+        faces = faces_res['faces']
+        bands = slice_multiface_facade(faces, floor_count)
+    else:
+        arr = np.frombuffer(raw_bytes, dtype=np.uint8)
+        render_bgr = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+        if render_bgr is None:
+            return {'ok': False, 'error': 'Unable to decode view image.'}
+        from explorer.services.extraction import auto_detect_facade_bands_and_faces
+        bands, faces = auto_detect_facade_bands_and_faces(render_bgr, floor_count, allow_ai=False)
+        fallback_used = True
+        source = 'opencv_fallback'
+
     overlays = dict(building_explorer.view_overlays or {})
     overlays[view_path] = {
         'floors': {str(k): v for k, v in bands.items()},
-        'faces': faces_res['faces'],
-        'source': 'ai',
+        'faces': faces,
+        'source': source,
     }
     building_explorer.view_overlays = overlays
     building_explorer.save(update_fields=['view_overlays', 'updated_at'])
     return {
         'ok': True,
-        'faces_detected': len(faces_res['faces']),
+        'fallback_used': fallback_used,
+        'faces_detected': len(faces),
         'floors': overlays[view_path]['floors'],
-        'facade_faces': faces_res['faces'],
+        'facade_faces': faces,
     }
 
 
@@ -535,11 +555,11 @@ def auto_analyze_building_facade(
     *,
     reselect_hero: bool = False,
     generate_atmosphere: bool = False,
+    progress_cb=None,
 ) -> dict:
     """
     Analyze `building_explorer.hero_render` using Key-Map & Genplan-guided Gemini Pro/Flash spatial grounding
-    (for target-block isolation & multi-face floor bands) + OpenCV window & green tree canopy extraction.
-    Optionally re-selects the best hero render across `building_explorer.extra_renders` first when `reselect_hero=True`.
+    (with automatic OpenCV edge-envelope fallback) + OpenCV window & green tree canopy extraction.
     """
     b_label, keymap_bytes, genplan_bytes, siblings = _collect_building_facade_context(building_explorer)
     extra = list(building_explorer.extra_renders or [])
@@ -593,10 +613,12 @@ def auto_analyze_building_facade(
         keymap_bytes=keymap_bytes,
         genplan_bytes=genplan_bytes,
         complex_buildings=siblings,
+        progress_cb=progress_cb,
     )
     floors_qs = list(building_explorer.floors.order_by('floor_number'))
 
     bands: dict[int, list[list[float]]] = {}
+    fallback_used = False
     if faces_res and faces_res.get('faces'):
         building_explorer.facade_faces = faces_res['faces']
         bands = slice_multiface_facade(faces_res['faces'], floor_count)
@@ -605,8 +627,20 @@ def auto_analyze_building_facade(
                 fe.facade_polygon = bands[fe.floor_number]
                 fe.save(update_fields=['facade_polygon'])
     else:
-        bands = {fe.floor_number: fe.facade_polygon for fe in floors_qs if fe.facade_polygon}
+        from explorer.services.extraction import auto_detect_facade_bands_and_faces
+        bands, faces = auto_detect_facade_bands_and_faces(render_bgr, floor_count, allow_ai=False)
+        fallback_used = True
+        if bands:
+            building_explorer.facade_faces = faces
+            for fe in floors_qs:
+                if fe.floor_number in bands:
+                    fe.facade_polygon = bands[fe.floor_number]
+                    fe.save(update_fields=['facade_polygon'])
+        else:
+            bands = {fe.floor_number: fe.facade_polygon for fe in floors_qs if fe.facade_polygon}
 
+    if callable(progress_cb):
+        progress_cb(85, "Extracting glass windows & tree foliage mask...")
     win_canopy = extract_facade_windows_and_canopy(
         render_bgr,
         bands,
@@ -627,6 +661,7 @@ def auto_analyze_building_facade(
 
     return {
         'ok': True,
+        'fallback_used': fallback_used,
         'faces_detected': len(building_explorer.facade_faces or []),
         'camera_view': meta.get('camera_view', ''),
         'facade_notes': meta.get('facade_notes', ''),

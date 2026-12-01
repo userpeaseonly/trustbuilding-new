@@ -47,6 +47,7 @@ from explorer.tasks import (
     expire_stale_jobs,
     get_active_job,
     get_or_create_ai_job,
+    kick_orphaned_queued_job,
     run_atmosphere_ai_job,
     run_complex_blocks_ai_job,
     run_facade_ai_job,
@@ -644,6 +645,8 @@ def explorer_job_status(request, job_id):
     company = get_user_company(request.user)
     expire_stale_jobs(company=company)
     job = get_object_or_404(ExplorerAIJob, pk=job_id, company=company)
+    if kick_orphaned_queued_job(job):
+        job.refresh_from_db()
     return JsonResponse(serialize_ai_job(job))
 
 

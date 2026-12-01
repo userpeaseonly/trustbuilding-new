@@ -766,3 +766,19 @@ class ExplorerTests(TestCase):
         self.assertIn('gemini-pro-x', m_post.call_args_list[1].args[0])
         self.assertIn('gemini-flash-x', m_post.call_args_list[2].args[0])
         self.assertEqual(m_sleep.call_count, 1)
+
+        # 6. SoftTimeLimitExceeded is never swallowed by call_gemini_json, and atomic claim prevents double execution
+        from explorer.tasks import _claim_job_for_execution
+        with override_settings(GEMINI_API_KEY='fake-gemini-key'):
+            with patch('explorer.services.ai_vision.httpx.post', side_effect=SoftTimeLimitExceeded()):
+                with self.assertRaises(SoftTimeLimitExceeded):
+                    ai_vision.call_gemini_json([('frame', _make_png_bytes(300, 200))], 'Return JSON', use_pro=True)
+
+        atomic_job = ExplorerAIJob.objects.create(
+            company=self.company_a,
+            building_explorer=exp,
+            job_type=ExplorerAIJob.JOB_FACADE_AI,
+            status=ExplorerAIJob.STATUS_QUEUED,
+        )
+        self.assertIsNotNone(_claim_job_for_execution(str(atomic_job.pk), 'First claim', progress=15))
+        self.assertIsNone(_claim_job_for_execution(str(atomic_job.pk), 'Second claim', progress=15))

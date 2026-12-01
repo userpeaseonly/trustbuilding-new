@@ -187,7 +187,9 @@ def auto_detect_facade_bands_and_faces(
                 genplan_bytes=genplan_bytes,
                 complex_buildings=complex_buildings,
             )
-        except Exception:
+        except Exception as exc:
+            if exc.__class__.__name__ == 'SoftTimeLimitExceeded':
+                raise
             ai_faces = None
 
     if ai_faces and ai_faces.get('faces'):

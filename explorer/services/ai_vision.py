@@ -42,16 +42,16 @@ def _get_deepseek_config():
 
 def _get_gemini_config():
     api_key = (getattr(settings, 'GEMINI_API_KEY', '') or '').strip()
-    flash_model = getattr(settings, 'GEMINI_MODEL', 'gemini-3.8-flash') or 'gemini-3.8-flash'
-    pro_model = getattr(settings, 'GEMINI_PRO_MODEL', 'gemini-4-argon') or 'gemini-4-argon'
-    timeout = max(90, int(getattr(settings, 'GEMINI_TIMEOUT_SECONDS', 120)))
+    flash_model = getattr(settings, 'GEMINI_MODEL', 'gemini-3.5-flash') or 'gemini-3.5-flash'
+    pro_model = getattr(settings, 'GEMINI_PRO_MODEL', 'gemini-4-carbon') or 'gemini-4-carbon'
+    timeout = max(25, min(60, int(getattr(settings, 'GEMINI_TIMEOUT_SECONDS', 45))))
     return api_key, flash_model, pro_model, timeout
 
 
 def _get_gemini_image_config():
     api_key = (getattr(settings, 'GEMINI_API_KEY', '') or '').strip()
     img_model = getattr(settings, 'GEMINI_IMAGE_MODEL', 'gemini-3.1-flash-image') or 'gemini-3.1-flash-image'
-    timeout = max(90, int(getattr(settings, 'GEMINI_TIMEOUT_SECONDS', 120)))
+    timeout = max(60, min(95, int(getattr(settings, 'GEMINI_TIMEOUT_SECONDS', 65))))
     return api_key, img_model, timeout
 
 
@@ -63,9 +63,9 @@ def _post_gemini_with_retry(
     headers: dict,
     body: dict,
     *,
-    read_timeout: float = 70.0,
+    read_timeout: float = 45.0,
     max_attempts: int = 2,
-    retry_delay: float = 1.5,
+    retry_delay: float = 1.0,
 ):
     """POST to Gemini with explicit connect/read timeouts and exponential backoff on transient failures."""
     timeout = httpx.Timeout(connect=10.0, read=float(read_timeout), write=20.0, pool=10.0)
@@ -92,6 +92,8 @@ def _post_gemini_with_retry(
             )
             last_resp = None
         except Exception as exc:
+            if exc.__class__.__name__ == 'SoftTimeLimitExceeded':
+                raise
             logger.warning("Gemini API call failed cleanly: %s", exc)
             return None
 
@@ -189,6 +191,8 @@ def generate_atmosphere_render_with_ai(hero_bytes: bytes, mode: str) -> bytes | 
                     if ok:
                         return out_buf.tobytes()
         except Exception as exc:
+            if exc.__class__.__name__ == 'SoftTimeLimitExceeded':
+                raise
             logger.warning("Gemini image relighting failed on %s: %s", mdl, exc)
     return None
 
@@ -263,14 +267,20 @@ def call_gemini_json(
             }
         })
 
-    models_to_try = [pro_model, flash_model] if (use_pro and pro_model != flash_model) else ([pro_model] if use_pro else [flash_model])
-    read_to = min(75.0, float(timeout))
+    models_to_try = []
+    for m in ([pro_model, flash_model] if use_pro else [flash_model]):
+        if m and m not in models_to_try:
+            models_to_try.append(m)
+    if flash_model == 'gemini-3.8-flash' and 'gemini-3.5-flash' not in models_to_try:
+        models_to_try.append('gemini-3.5-flash')
+
+    read_to = min(45.0, float(timeout))
     headers = {'Content-Type': 'application/json', 'x-goog-api-key': api_key}
 
-    for mdl in models_to_try:
+    for idx, mdl in enumerate(models_to_try):
         url = f'https://generativelanguage.googleapis.com/v1beta/models/{mdl}:generateContent'
-        # Gemini 3/4 includes thinking tokens in maxOutputTokens; ensure plenty of headroom so JSON is never truncated
-        effective_max = max(int(max_tokens), 8192) if '2.5' not in mdl else int(max_tokens)
+        # Cap thinking/output tokens so Gemini never spends >35s reasoning internally
+        effective_max = min(max(int(max_tokens), 2048), 4096) if '2.5' not in mdl else int(max_tokens)
         gen_cfg = {
             'temperature': 0.1,
             'maxOutputTokens': effective_max,
@@ -297,7 +307,7 @@ def call_gemini_json(
                 headers=headers,
                 body=body,
                 read_timeout=read_to,
-                max_attempts=2,
+                max_attempts=2 if idx == 0 else 1,
             )
             if not resp or resp.status_code != 200:
                 if resp:
@@ -313,6 +323,8 @@ def call_gemini_json(
             if parsed:
                 return parsed
         except Exception as exc:
+            if exc.__class__.__name__ == 'SoftTimeLimitExceeded':
+                raise
             logger.warning("Gemini API call (%s) failed cleanly: %s", mdl, exc)
 
     return None
@@ -355,6 +367,8 @@ def _call_deepseek_vision_json(
         content = resp.choices[0].message.content if resp.choices else ''
         return _extract_json_object(content or '')
     except Exception as exc:
+        if exc.__class__.__name__ == 'SoftTimeLimitExceeded':
+            raise
         logger.warning("DeepSeek vision call (%s) failed (falling back cleanly): %s", chosen_model, exc)
         return None
 
@@ -372,9 +386,9 @@ def _call_hybrid_vision(
 ) -> dict | None:
     """
     Complexity-aware multimodal router:
-      - `prefer='gemini'` (with `use_pro=True` -> gemini-4-carbon, `use_pro=False` -> gemini-3.8-flash)
+      - `prefer='gemini'` (with `use_pro=True` -> Pro with internal Flash fallback)
         for spatial grounding, multi-image key-map registration, and perspective facade geometry;
-        automatically retries on Flash if Pro fails, then DeepSeek.
+        falls back cleanly to DeepSeek if Gemini fails.
       - `prefer='deepseek'` for fast OCR / floor-plan region matching / page classification (Gemini Flash fallback).
     """
     if prefer == 'gemini':
@@ -389,18 +403,6 @@ def _call_hybrid_vision(
         )
         if res is not None:
             return res
-        if use_pro:
-            res = call_gemini_json(
-                image_items,
-                prompt_text,
-                use_pro=False,
-                thinking_budget=thinking_budget,
-                thinking_level=thinking_level or 'MEDIUM',
-                max_tokens=max_tokens,
-                max_dim=max_dim,
-            )
-            if res is not None:
-                return res
         return _call_deepseek_vision_json(
             image_items,
             prompt_text,
@@ -694,6 +696,7 @@ def detect_facade_and_faces_with_ai(
     keymap_bytes: bytes | None = None,
     genplan_bytes: bytes | None = None,
     complex_buildings: list[dict] | None = None,
+    progress_cb=None,
 ) -> dict | None:
     """
     Key-map & Genplan-guided spatial grounding using Gemini Pro (`GEMINI_PRO_MODEL`) with automatic
@@ -779,6 +782,9 @@ def detect_facade_and_faces_with_ai(
             "}"
         )
 
+    if callable(progress_cb):
+        progress_cb(42, "Locating target block facade with Spatial AI...")
+
     api_key, _fl, pro_m, _to = _get_gemini_config()
     use_pro_model = bool(has_context and api_key and pro_m)
     data = _call_hybrid_vision(
@@ -786,9 +792,9 @@ def detect_facade_and_faces_with_ai(
         prompt,
         prefer='gemini',
         use_pro=use_pro_model,
-        thinking_level='MEDIUM' if has_context else 'LOW',
-        max_tokens=2048,
-        max_dim=1280,
+        thinking_level='LOW',
+        max_tokens=1800,
+        max_dim=1024,
     )
     if not data:
         return None
@@ -816,6 +822,8 @@ def detect_facade_and_faces_with_ai(
                 cx1, cx2 = int(round(x1p / 100.0 * fw)), int(round(x2p / 100.0 * fw))
                 cy1, cy2 = int(round(y1p / 100.0 * fh)), int(round(y2p / 100.0 * fh))
                 if (cx2 - cx1) >= 160 and (cy2 - cy1) >= 120:
+                    if callable(progress_cb):
+                        progress_cb(68, "Refining multi-bend perspective corners...")
                     crop_bgr = full_img[cy1:cy2, cx1:cx2]
                     ok_c, crop_buf = cv2.imencode('.png', crop_bgr)
                     if ok_c:
@@ -847,9 +855,9 @@ def detect_facade_and_faces_with_ai(
                             zoom_imgs,
                             zoom_prompt,
                             use_pro=use_pro_model,
-                            thinking_level='HIGH',
-                            max_tokens=2048,
-                            max_dim=1440,
+                            thinking_level='LOW',
+                            max_tokens=1600,
+                            max_dim=1152,
                         )
                         if zoom_data:
                             refined = _parse_faces_from_ai_payload(
@@ -862,6 +870,8 @@ def detect_facade_and_faces_with_ai(
                             if refined:
                                 faces_pct = refined
     except Exception as exc:
+        if exc.__class__.__name__ == 'SoftTimeLimitExceeded':
+            raise
         logger.debug("Zoomed multi-bend refinement skipped cleanly: %s", exc)
 
     return {
@@ -971,9 +981,9 @@ def match_complex_blocks_with_ai(
         prompt,
         prefer='gemini',
         use_pro=bool(api_key and pro_m),
-        thinking_level='MEDIUM',
-        max_tokens=2800,
-        max_dim=1440,
+        thinking_level='LOW',
+        max_tokens=2200,
+        max_dim=1280,
     )
     if not data or not isinstance(data.get('blocks'), list):
         return None

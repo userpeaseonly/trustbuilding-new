@@ -277,10 +277,10 @@ AI_TEMPERATURE = float(os.getenv('AI_TEMPERATURE', '0.2'))
 AI_MAX_TOKENS = int(os.getenv('AI_MAX_TOKENS', '4096'))
 
 GEMINI_API_KEY = os.getenv('GEMINI_API_KEY', '')
-GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-3.8-flash')
-GEMINI_PRO_MODEL = os.getenv('GEMINI_PRO_MODEL', 'gemini-4-argon')
+GEMINI_MODEL = os.getenv('GEMINI_MODEL', 'gemini-3.5-flash')
+GEMINI_PRO_MODEL = os.getenv('GEMINI_PRO_MODEL', 'gemini-4-carbon')
 GEMINI_IMAGE_MODEL = os.getenv('GEMINI_IMAGE_MODEL', 'gemini-3.1-flash-image')
-GEMINI_TIMEOUT_SECONDS = int(os.getenv('GEMINI_TIMEOUT_SECONDS', '120'))
+GEMINI_TIMEOUT_SECONDS = int(os.getenv('GEMINI_TIMEOUT_SECONDS', '45'))
 
 
 # Logging configuration

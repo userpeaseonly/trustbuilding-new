@@ -1,12 +1,13 @@
 import logging
 import os
 import tempfile
+import threading
 from datetime import timedelta
 
 from celery import shared_task
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
-from django.db import transaction
+from django.db import close_old_connections, transaction
 from django.utils import timezone
 from django.utils.translation import gettext as _
 
@@ -135,10 +136,14 @@ def enqueue_ai_job(job: ExplorerAIJob, task_fn) -> ExplorerAIJob:
         return job
 
     def _dispatch():
-        async_res = task_fn.delay(str(job.id))
-        ExplorerAIJob.objects.filter(pk=job.pk).update(
-            celery_task_id=str(getattr(async_res, 'id', '') or ''),
-        )
+        try:
+            async_res = task_fn.delay(str(job.id))
+            ExplorerAIJob.objects.filter(pk=job.pk).update(
+                celery_task_id=str(getattr(async_res, 'id', '') or ''),
+            )
+        except Exception as exc:
+            logger.warning("Celery dispatch failed for job %s, using local thread fallback: %s", job.pk, exc)
+            _spawn_fallback_thread(str(job.pk), task_fn)
 
     conn = transaction.get_connection()
     if conn.in_atomic_block:
@@ -148,21 +153,64 @@ def enqueue_ai_job(job: ExplorerAIJob, task_fn) -> ExplorerAIJob:
     return job
 
 
-def _mark_job_started(job_id: str, step_message: str, progress: int = 10) -> ExplorerAIJob | None:
-    job = ExplorerAIJob.objects.filter(pk=job_id).first()
-    if not job:
-        return None
+def _claim_job_for_execution(job_id: str, step_message: str, progress: int = 12) -> ExplorerAIJob | None:
+    """Atomically transition a QUEUED job to RUNNING so Celery and thread fallbacks never double-run."""
     now = timezone.now()
-    _update_job(
-        job.pk,
+    claimed = ExplorerAIJob.objects.filter(
+        pk=job_id,
+        status=ExplorerAIJob.STATUS_QUEUED,
+    ).update(
         status=ExplorerAIJob.STATUS_RUNNING,
         started_at=now,
+        updated_at=now,
         progress=progress,
         step_message=str(step_message)[:255],
         error_message='',
     )
-    job.refresh_from_db()
-    return job
+    if not claimed:
+        return None
+    return ExplorerAIJob.objects.filter(pk=job_id).first()
+
+
+def _spawn_fallback_thread(job_id: str, task_fn):
+    def _runner():
+        close_old_connections()
+        try:
+            task_fn.run(job_id)
+        except Exception as exc:
+            logger.exception("Fallback thread failed for job %s: %s", job_id, exc)
+        finally:
+            close_old_connections()
+
+    t = threading.Thread(target=_runner, daemon=True, name=f"explorer-job-{job_id[:8]}")
+    t.start()
+
+
+def kick_orphaned_queued_job(job: ExplorerAIJob) -> bool:
+    """
+    Self-healing fallback: if a queued job has waited >= 6s without being picked up
+    (e.g. celery_worker down or busy behind SMS tasks), start it on a local background thread.
+    Atomic _claim_job_for_execution ensures only one runner ever executes the job.
+    """
+    if job.status != ExplorerAIJob.STATUS_QUEUED:
+        return False
+    if (timezone.now() - job.created_at).total_seconds() < 6.0:
+        return False
+
+    task_map = {
+        ExplorerAIJob.JOB_PDF_EXTRACT: run_pdf_extraction_job,
+        ExplorerAIJob.JOB_FACADE_AI: run_facade_ai_job,
+        ExplorerAIJob.JOB_VIEW_AI: run_facade_ai_job,
+        ExplorerAIJob.JOB_ATMOSPHERE_AI: run_atmosphere_ai_job,
+        ExplorerAIJob.JOB_COMPLEX_BLOCKS_AI: run_complex_blocks_ai_job,
+    }
+    task_fn = task_map.get(job.job_type)
+    if not task_fn:
+        return False
+
+    logger.info("Kicking orphaned queued job %s (%s) via local daemon thread.", job.pk, job.job_type)
+    _spawn_fallback_thread(str(job.pk), task_fn)
+    return True
 
 
 def _mark_job_failed(job_id, exc: Exception, default_msg: str):
@@ -182,10 +230,11 @@ def _mark_job_failed(job_id, exc: Exception, default_msg: str):
 
 @shared_task(bind=True, soft_time_limit=300, time_limit=330)
 def run_pdf_extraction_job(self, job_id: str):
-    job = _mark_job_started(job_id, _("Preparing PDF album extraction..."), progress=6)
-    if not job or not job.building_explorer_id:
-        if job:
-            _mark_job_failed(job.pk, ValueError("Missing building explorer"), "Missing building explorer")
+    job = _claim_job_for_execution(job_id, _("Preparing PDF album extraction..."), progress=6)
+    if not job:
+        return
+    if not job.building_explorer_id:
+        _mark_job_failed(job.pk, ValueError("Missing building explorer"), "Missing building explorer")
         return
 
     explorer_obj = BuildingExplorer.objects.select_related('building', 'building__company').filter(pk=job.building_explorer_id).first()
@@ -224,10 +273,11 @@ def run_pdf_extraction_job(self, job_id: str):
 
 @shared_task(bind=True, soft_time_limit=300, time_limit=330)
 def run_facade_ai_job(self, job_id: str):
-    job = _mark_job_started(job_id, _("Analyzing exterior facade with Spatial AI..."), progress=25)
-    if not job or not job.building_explorer_id:
-        if job:
-            _mark_job_failed(job.pk, ValueError("Missing building explorer"), "Missing building explorer")
+    job = _claim_job_for_execution(job_id, _("Analyzing exterior facade with Spatial AI..."), progress=25)
+    if not job:
+        return
+    if not job.building_explorer_id:
+        _mark_job_failed(job.pk, ValueError("Missing building explorer"), "Missing building explorer")
         return
 
     explorer_obj = BuildingExplorer.objects.select_related('building', 'building__company').filter(pk=job.building_explorer_id).first()
@@ -236,11 +286,12 @@ def run_facade_ai_job(self, job_id: str):
         return
 
     view_path = str((job.params or {}).get('view_path', '') or '').strip()
+    cb = lambda pct, msg: _update_job(job.pk, progress=pct, step_message=msg)
     try:
         if view_path:
-            res = analyze_view_overlay(explorer_obj, view_path)
+            res = analyze_view_overlay(explorer_obj, view_path, progress_cb=cb)
         else:
-            res = auto_analyze_building_facade(explorer_obj)
+            res = auto_analyze_building_facade(explorer_obj, progress_cb=cb)
             if res.get('ok'):
                 res['floors'] = {
                     str(fe.floor_number): fe.facade_polygon
@@ -270,10 +321,11 @@ def run_facade_ai_job(self, job_id: str):
 
 @shared_task(bind=True, soft_time_limit=300, time_limit=330)
 def run_atmosphere_ai_job(self, job_id: str):
-    job = _mark_job_started(job_id, _("Generating AI Sunset & Night renders..."), progress=30)
-    if not job or not job.building_explorer_id:
-        if job:
-            _mark_job_failed(job.pk, ValueError("Missing building explorer"), "Missing building explorer")
+    job = _claim_job_for_execution(job_id, _("Generating AI Sunset & Night renders..."), progress=25)
+    if not job:
+        return
+    if not job.building_explorer_id:
+        _mark_job_failed(job.pk, ValueError("Missing building explorer"), "Missing building explorer")
         return
 
     explorer_obj = BuildingExplorer.objects.select_related('building').filter(pk=job.building_explorer_id).first()
@@ -281,8 +333,9 @@ def run_atmosphere_ai_job(self, job_id: str):
         _mark_job_failed(job.pk, ValueError("Building explorer not found."), "Building explorer not found.")
         return
 
+    cb = lambda pct, msg: _update_job(job.pk, progress=pct, step_message=msg)
     try:
-        res = generate_building_atmosphere_renders(explorer_obj)
+        res = generate_building_atmosphere_renders(explorer_obj, progress_cb=cb)
         if res.get('ok'):
             _update_job(
                 job.pk,
@@ -305,10 +358,11 @@ def run_atmosphere_ai_job(self, job_id: str):
 
 @shared_task(bind=True, soft_time_limit=300, time_limit=330)
 def run_complex_blocks_ai_job(self, job_id: str):
-    job = _mark_job_started(job_id, _("Matching aerial blocks against masterplan & key-maps..."), progress=30)
-    if not job or not job.complex_explorer_id:
-        if job:
-            _mark_job_failed(job.pk, ValueError("Missing complex explorer"), "Missing complex explorer")
+    job = _claim_job_for_execution(job_id, _("Matching aerial blocks against masterplan & key-maps..."), progress=35)
+    if not job:
+        return
+    if not job.complex_explorer_id:
+        _mark_job_failed(job.pk, ValueError("Missing complex explorer"), "Missing complex explorer")
         return
 
     complex_obj = ComplexExplorer.objects.select_related('company').filter(pk=job.complex_explorer_id).first()
