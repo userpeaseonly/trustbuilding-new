@@ -281,7 +281,7 @@ def _parse_floor_numbers_from_text(text: str, expected_floors: int) -> list[int]
     full_low = text.lower()
 
     # Check range first: e.g. "2-5 этаж", "2–5 этажи", "2-5 qavat"
-    range_m = re.search(r'(\d+)\s*[-–—]\s*(\d+)\s*(?:го\s*)?(?:этаж|qavat|floor)', head)
+    range_m = re.search(r'(\d+)\s*[-–—]\s*(\d+)\s*(?:го\s*|chi\s*)?(?:этаж|etaj|qavat|floor)', head)
     if not range_m:
         range_m = re.search(r'план\s+(\d+)\s*[-–—]\s*(\d+)\s*(?:го\s*)?этаж', full_low)
     if range_m:
@@ -290,19 +290,20 @@ def _parse_floor_numbers_from_text(text: str, expected_floors: int) -> list[int]
             return list(range(a, b + 1))
 
     # Typical floor e.g. "План типового этажа"
-    if re.search(r'типово\w*\s+этаж|typical\s+floor|tipovoy', head):
+    if re.search(r'типово\w*\s+этаж|typical\s+floor|tipov[oi]y(?:\s+qavat)?|odatiy\s+qavat', head):
         return list(range(2, max(2, expected_floors) + 1))
 
     # Specific ordinal / numbered floor title: "План первого этажа", "План 2-го этажа", "3-qavat", "Floor 4"
     patterns = [
         r'(?:план\s+)?(первого|второго|третьего|четвертого|четвёртого|пятого|шестого|седьмого|восьмого|девятого|десятого)\s+этаж',
         r'(?:план\s+)?(\d+)\s*[-–]?\s*(?:го|й)?\s*этаж',
-        r'(\d+)\s*[-–]?\s*qavat',
-        r'floor\s*#?\s*(\d+)',
+        r'(\d+)\s*[-–]?\s*(?:chi\s+)?qavat',
+        r'(?:etaj|этаж)\s*№?\s*(\d+)',
+        r'(?:floor\s*#?\s*(\d+)|(\d+)(?:st|nd|rd|th)\s+floor)',
     ]
     for pat in patterns:
         for m in re.finditer(pat, head):
-            tok = m.group(1).strip()
+            tok = next((g for g in m.groups() if g), '').strip()
             fl = _RUSSIAN_ORDINALS.get(tok)
             if fl is None and tok.isdigit():
                 fl = int(tok)
@@ -313,7 +314,7 @@ def _parse_floor_numbers_from_text(text: str, expected_floors: int) -> list[int]
     for pat in patterns[:2]:
         m = re.search(pat, full_low)
         if m:
-            tok = m.group(1).strip()
+            tok = next((g for g in m.groups() if g), '').strip()
             fl = _RUSSIAN_ORDINALS.get(tok) or (int(tok) if tok.isdigit() else None)
             if fl and 1 <= fl <= max(expected_floors, 30):
                 return [fl]
@@ -344,10 +345,14 @@ def classify_pdf_pages(pdf_path: str, expected_floors: int) -> dict:
             w_px, h_px = int(parts[3]), int(parts[4])
             page_images.setdefault(pnum, []).append({'width': w_px, 'height': h_px, 'pixels': w_px * h_px})
 
+    ai_status = ai_vision.get_ai_provider_status()
+    ai_ready = bool(ai_status.get('gemini_ready') or ai_status.get('deepseek_ready'))
+
     floor_pages: dict[int, list[int]] = {}
     render_pages: list[int] = []
     masterplan_pages: list[int] = []
-    unclassified_visual: list[int] = []
+    ambiguous_visual: list[int] = []
+    unmatched_pages: list[int] = []
 
     for pnum in range(1, num_pages + 1):
         txt = subprocess.check_output(
@@ -372,33 +377,70 @@ def classify_pdf_pages(pdf_path: str, expected_floors: int) -> dict:
             floor_pages[pnum] = floors
             continue
 
-        if re.search(r'общий\s+вид|фасад|3d|рендер|umumiy\s+ko\'rinish|exterior', stripped, re.IGNORECASE) or (
-            max_pixels >= 450_000 and len(stripped) < 250
-        ):
+        if re.search(r'общий\s+вид|фасад|3d|рендер|umumiy\s+ko\'rinish|exterior', stripped, re.IGNORECASE):
             render_pages.append(pnum)
             continue
 
-        if max_pixels >= 450_000 and len(stripped) < 100:
-            unclassified_visual.append(pnum)
+        if max_pixels >= 450_000 and len(stripped) < 250:
+            if ai_ready:
+                ambiguous_visual.append(pnum)
+            else:
+                render_pages.append(pnum)
+            continue
 
-    # Fallback: use DeepSeek Vision on scanned/image-only pages if enabled
-    if unclassified_visual and getattr(ai_vision.settings, 'AI_ENABLED', False):
+        unmatched_pages.append(pnum)
+
+    # AI vision fallback for scanned, untitled visual, or vector CAD pages
+    if ai_ready and (ambiguous_visual or (not floor_pages and unmatched_pages)):
         with tempfile.TemporaryDirectory() as td:
-            for pnum in unclassified_visual:
-                out_prefix = os.path.join(td, f'cls_{pnum}')
+            def _ai_classify_page(page_no: int) -> dict | None:
+                out_prefix = os.path.join(td, f'cls_{page_no}')
                 subprocess.check_call(
-                    ['pdftoppm', '-r', '60', '-f', str(pnum), '-l', str(pnum), '-singlefile', '-png', pdf_path, out_prefix],
+                    ['pdftoppm', '-r', '72', '-f', str(page_no), '-l', str(page_no), '-singlefile', '-png', pdf_path, out_prefix],
                     stderr=subprocess.DEVNULL,
                 )
                 png_bytes = Path(f'{out_prefix}.png').read_bytes()
-                cls = ai_vision.classify_page_with_ai(png_bytes, pnum, expected_floors)
-                if cls:
-                    if cls['kind'] == 'render':
-                        render_pages.append(pnum)
-                    elif cls['kind'] == 'masterplan':
-                        masterplan_pages.append(pnum)
-                    elif cls['kind'] == 'floor_plan' and cls.get('floors'):
-                        floor_pages[pnum] = [int(f) for f in cls['floors'] if isinstance(f, (int, float)) or str(f).isdigit()]
+                return ai_vision.classify_page_with_ai(png_bytes, page_no, expected_floors)
+
+            def _apply_ai_cls(page_no: int, cls: dict | None) -> bool:
+                if not cls:
+                    return False
+                kind = cls.get('kind')
+                if kind == 'render':
+                    render_pages.append(page_no)
+                    return True
+                if kind == 'masterplan':
+                    masterplan_pages.append(page_no)
+                    return True
+                if kind == 'floor_plan':
+                    raw_fls = cls.get('floors') or []
+                    valid_fls = []
+                    for f in raw_fls:
+                        if isinstance(f, (int, float)) or str(f).isdigit():
+                            fi = int(f)
+                            if 1 <= fi <= max(expected_floors, 30) and fi not in valid_fls:
+                                valid_fls.append(fi)
+                    if not valid_fls:
+                        valid_fls = (
+                            list(range(1, max(1, expected_floors) + 1))
+                            if num_pages == 1
+                            else [min(max(1, expected_floors), len(floor_pages) + 1)]
+                        )
+                    floor_pages[page_no] = valid_fls
+                    return True
+                return kind == 'cover'
+
+            for pnum in ambiguous_visual:
+                cls = _ai_classify_page(pnum)
+                if cls is None:
+                    render_pages.append(pnum)
+                else:
+                    _apply_ai_cls(pnum, cls)
+
+            if not floor_pages and unmatched_pages:
+                for pnum in unmatched_pages[:16]:
+                    cls = _ai_classify_page(pnum)
+                    _apply_ai_cls(pnum, cls)
 
     return {
         'num_pages': num_pages,
@@ -970,6 +1012,39 @@ def extract_building_from_pdf(
         classification = classify_pdf_pages(pdf_path, expected_floors=building.floor_count)
 
         with tempfile.TemporaryDirectory() as td:
+            # Deterministic CAD floor-plan rescue if classifier found zero renders & zero floor plans
+            if (
+                not classification['render_pages']
+                and not classification['floor_pages']
+                and 1 <= classification['num_pages'] <= max(building.floor_count + 2, 12)
+            ):
+                rescued_pages = []
+                for pnum in range(1, classification['num_pages'] + 1):
+                    if pnum in classification['masterplan_pages']:
+                        continue
+                    rescue_prefix = os.path.join(td, f'rescue_{pnum}')
+                    subprocess.check_call(
+                        ['pdftoppm', '-r', '130', '-f', str(pnum), '-l', str(pnum), '-singlefile', '-png', pdf_path, rescue_prefix],
+                        stderr=subprocess.DEVNULL,
+                    )
+                    img_bgr = cv2.imread(f'{rescue_prefix}.png')
+                    if img_bgr is None:
+                        continue
+                    seg = segment_floor_plan(img_bgr)
+                    if len(seg['regions']) >= 1:
+                        rescued_pages.append(pnum)
+                if rescued_pages:
+                    if len(rescued_pages) == 1:
+                        classification['floor_pages'][rescued_pages[0]] = list(range(1, max(1, building.floor_count) + 1))
+                    else:
+                        n_rescued = len(rescued_pages)
+                        for idx, pnum in enumerate(rescued_pages, start=1):
+                            fl = min(idx, max(1, building.floor_count))
+                            if idx < n_rescued:
+                                classification['floor_pages'][pnum] = [fl]
+                            else:
+                                classification['floor_pages'][pnum] = list(range(fl, max(fl, building.floor_count) + 1))
+
             # 1. Extract render images and choose hero render (highest street-level sky score)
             _progress(16, "Extracting exterior 3D renders & masterplan...")
             render_candidates = []
@@ -1090,6 +1165,12 @@ def extract_building_from_pdf(
                 hw, hh = _save_png_to_field(building_explorer.hero_render, hero_bgr, f'b{building.pk}_hero.png')
                 building_explorer.hero_width = hw
                 building_explorer.hero_height = hh
+
+            if hero_bgr is None and not all_covered_floors:
+                raise ValueError(
+                    "No exterior 3D renders or floor plans could be detected in this PDF. "
+                    "Upload an architectural album with renders/floor plans, or upload images directly in the Facade & Floor Plans tabs."
+                )
 
             # 4. Assign target-isolated multi-face floor bands + extract glass windows & foreground foliage cutout
             _progress(86, "Detecting facade floor bands & window glass...")

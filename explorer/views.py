@@ -314,6 +314,7 @@ def serialize_complex_payload(
     include_crm_actions: bool = False,
     public_token: str = '',
     fullscreen: bool = False,
+    can_edit: bool = False,
 ) -> dict:
     """
     Build frontend payload for complex masterplan view.
@@ -340,10 +341,14 @@ def serialize_complex_payload(
         sold_all += s_cnt
 
         exp = BuildingExplorer.objects.filter(building=b).first()
+        has_assets = bool(exp and (exp.hero_render or exp.floors.filter(plan_image__gt='').exists()))
         target_url = ''
         if include_crm_actions:
-            fs_q = '&fullscreen=1' if fullscreen else ''
-            target_url = f"{reverse('explorer:building_view', args=[b.pk])}?complex={complex_obj.pk}{fs_q}"
+            if has_assets or not can_edit:
+                fs_q = '&fullscreen=1' if fullscreen else ''
+                target_url = f"{reverse('explorer:building_view', args=[b.pk])}?complex={complex_obj.pk}{fs_q}"
+            else:
+                target_url = reverse('explorer:building_studio', args=[b.pk])
         elif public_token and exp and exp.is_published:
             target_url = reverse('explorer:public_complex_building_view', args=[public_token, b.pk])
 
@@ -358,7 +363,7 @@ def serialize_complex_payload(
             'label_y': hs.label_y,
             'stats': {'total': t_cnt, 'available': a_cnt, 'reserved': r_cnt, 'sold': s_cnt},
             'target_url': target_url,
-            'is_ready': bool(exp and exp.hero_render),
+            'is_ready': has_assets,
         })
 
     return {
@@ -414,6 +419,7 @@ def explorer_index(request):
                 if fe.plan_image:
                     floors_with_plans += 1
                 mapped_cnt += sum(1 for h in fe.hotspots.all() if h.apartment_id)
+        has_assets = bool(exp and (exp.hero_render or floors_with_plans > 0))
         building_cards.append({
             'building': b,
             'explorer': exp,
@@ -421,6 +427,7 @@ def explorer_index(request):
             'available_count': avail_cnt,
             'mapped_count': mapped_cnt,
             'floors_with_plans': floors_with_plans,
+            'has_assets': has_assets,
             'share_url': (
                 request.build_absolute_uri(reverse('explorer:public_building_view', args=[exp.share_token]))
                 if (exp and exp.is_published and exp.public_share_enabled)
@@ -521,7 +528,12 @@ def explorer_complex_view(request, pk):
         return redirect('explorer:complex_studio', pk=complex_obj.pk)
 
     fullscreen = request.GET.get('fullscreen') == '1'
-    payload = serialize_complex_payload(complex_obj, include_crm_actions=True, fullscreen=fullscreen)
+    payload = serialize_complex_payload(
+        complex_obj,
+        include_crm_actions=True,
+        fullscreen=fullscreen,
+        can_edit=can_edit,
+    )
     return render(request, 'explorer/presentation.html', {
         'payload': payload,
         'complex_obj': complex_obj,
@@ -1069,10 +1081,19 @@ def explorer_building_studio(request, building_pk):
         for er in (explorer_obj.extra_renders or [])
         if er.get('path') and er.get('sky_score', 0) >= 0 and default_storage.exists(er.get('path'))
     ]
+    has_assets = bool(explorer_obj.hero_render or any(fe.plan_image for fe in floors_list))
+    last_extraction_error = (
+        str((explorer_obj.extraction_summary or {}).get('error', '') or '')
+        if explorer_obj.extraction_status == BuildingExplorer.STATUS_FAILED
+        else ''
+    )
+
     studio_data['extra_renders'] = extra_renders
     active_job = get_active_job(building_explorer=explorer_obj)
     studio_data['active_job'] = serialize_ai_job(active_job) if active_job else None
     studio_data['job_url_template'] = reverse('explorer:job_status', args=['00000000-0000-0000-0000-000000000000'])
+    studio_data['has_assets'] = has_assets
+    studio_data['last_extraction_error'] = last_extraction_error
 
     public_url = (
         request.build_absolute_uri(reverse('explorer:public_building_view', args=[explorer_obj.share_token]))
@@ -1094,6 +1115,8 @@ def explorer_building_studio(request, building_pk):
         'ai_status': ai_vision.get_ai_provider_status(),
         'windows_total': windows_total,
         'has_canopy': bool(ai_meta.get('canopy_path')),
+        'has_assets': has_assets,
+        'last_extraction_error': last_extraction_error,
     })
 
 

@@ -4,8 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>TrustBuilding — Oʻzbekiston qurilish kompaniyalari uchun yagona savdo, moliya va shaxmatka tizimi</title>
-    <meta name="description" content="Exceldagi chalkashliklar va xonadonlarning ikki marta sotilishiga chek qoʻying. Interaktiv shaxmatka, Telegram CEO kokpit, multi-kassa va 1-klik shartnomalar.">
+    <title>TrustBuilding — Oʻzbekiston qurilish kompaniyalari uchun 3D Eksplorer, shaxmatka va moliya tizimi</title>
+    <meta name="description" content="AI 3D Bino Eksploreri, interaktiv shaxmatka, KO-1 multi-kassa, 1-klik shartnomalar va Telegram CEO kokpit — Oʻzbekiston quruvchilari uchun yagona tizim.">
     <link rel="icon" type="image/png" href="{% static 'images/favicon-32x32.png' %}">
     
     <!-- Fonts -->
@@ -45,87 +45,208 @@
         .gradient-glow {
             background: radial-gradient(circle at 50% 20%, rgba(16, 185, 129, 0.15) 0%, rgba(255, 255, 255, 0) 70%);
         }
+        button:not(:disabled), [role="button"]:not([aria-disabled="true"]) {
+            cursor: pointer;
+        }
     </style>
+    <script>
+        function landingApp() {
+            return {
+                lang: '{{ current_lang|default:"uz" }}',
+                mobileMenuOpen: false,
+                privacyModalOpen: false,
+                termsModalOpen: false,
+                demoFormSubmitting: false,
+                demoFormSubmitted: false,
+                demoFormError: '',
+
+                // Interactive 3D Building -> Floor Plan -> Apartment Demo State
+                demoView: 'facade',
+                demoLighting: 'day',
+                demoHoveredFloor: null,
+                demoHoveredBlock: null,
+                demoActiveFloor: 5,
+                demoHoveredAptSlot: null,
+                demoSelectedSlot: 1,
+
+                demoFloors: [
+                    { floor: 5, avail: 4, sold: 2, booked: 1, poly: [[51.77,27.33],[73.35,23.63],[96.1,32.44],[96.1,36.94],[73.12,34.29],[51.72,35.86]] },
+                    { floor: 4, avail: 3, sold: 4, booked: 0, poly: [[51.88,35.95],[73.33,34.94],[96.1,37.22],[96.1,41.72],[73.28,42.44],[51.83,42.48]] },
+                    { floor: 3, avail: 2, sold: 5, booked: 0, poly: [[51.67,42.8],[73.15,42.9],[96.05,42.11],[95.98,46.24],[73.24,50.13],[51.73,48.74]] },
+                    { floor: 2, avail: 4, sold: 2, booked: 1, poly: [[51.62,49.14],[72.99,50.48],[96.1,46.78],[96.1,51.28],[72.92,57.66],[51.81,54.84]] },
+                    { floor: 1, avail: 5, sold: 2, booked: 0, poly: [[51.62,55.52],[73.3,57.83],[96.1,51.56],[95.89,55.05],[73.3,65.75],[51.8,61.49]] },
+                ],
+
+                demoComplexBlocks: [
+                    { id: '1', nameUz: 'Blok 1', nameRu: 'Блок 1', floors: 5, avail: 18, sold: 17, lx: 80.5, ly: 69.5, poly: [[76.8,53.1],[85.2,53.5],[86.9,75.6],[84.4,82.5],[71.5,81.0],[73.0,73.8],[72.8,62.5],[75.5,62.6]] },
+                    { id: '2', nameUz: 'Blok 2', nameRu: 'Блок 2', floors: 5, avail: 22, sold: 28, lx: 60.8, ly: 70.8, poly: [[49.4,61.0],[72.8,62.5],[73.0,73.8],[71.5,81.0],[48.7,79.2],[48.5,71.8]] },
+                    { id: '2.1', nameUz: 'Blok 2.1', nameRu: 'Блок 2.1', floors: 5, avail: 20, sold: 30, lx: 37.2, ly: 69.3, poly: [[25.6,59.9],[49.4,61.0],[48.5,71.8],[48.7,79.2],[25.5,77.7],[24.2,70.3]] },
+                    { id: '1.1', nameUz: 'Blok 1.1', nameRu: 'Блок 1.1', floors: 5, avail: 16, sold: 19, lx: 16.8, ly: 64.5, poly: [[12.2,44.4],[20.6,44.8],[23.3,53.5],[25.6,59.9],[24.2,70.3],[25.5,77.7],[10.3,76.7],[7.9,69.2]] },
+                ],
+
+                demoPlanTemplates: [
+                    { slot: 1, rooms: 1, area: '34.04', price: '323 380 000', lx: 60.87, ly: 27.60, poly: [[56.34,9.14],[56.34,16.07],[54.71,16.07],[54.71,39.61],[69.69,39.61],[69.69,16.49],[62.59,16.49],[62.59,9.14]] },
+                    { slot: 2, rooms: 2, area: '67.10', price: '637 450 000', lx: 80.98, ly: 31.54, poly: [[63.13,42.65],[63.13,46.95],[64.67,48.15],[92.96,48.15],[92.96,16.49],[84.0,16.49],[84.0,9.14],[77.93,9.14],[77.93,16.13],[70.71,16.13],[70.71,42.65]] },
+                    { slot: 3, rooms: 2, area: '76.17', price: '723 615 000', lx: 83.21, ly: 68.94, poly: [[63.16,50.24],[63.16,55.97],[70.71,55.97],[70.71,86.62],[80.16,86.62],[80.16,93.19],[86.2,93.19],[86.2,86.2],[92.9,86.2],[92.9,50.24]] },
+                    { slot: 4, rooms: 2, area: '57.46', price: '545 870 000', lx: 59.42, ly: 73.00, poly: [[47.16,58.06],[47.16,86.62],[56.31,86.62],[56.31,93.07],[62.41,93.07],[62.41,86.2],[69.66,86.2],[69.66,58.06]] },
+                    { slot: 5, rooms: 2, area: '57.03', price: '541 785 000', lx: 36.96, ly: 72.88, poly: [[45.92,58.06],[24.09,58.06],[24.09,86.62],[33.48,86.62],[33.48,93.07],[39.58,93.07],[39.58,86.2],[45.92,86.2]] },
+                    { slot: 6, rooms: 2, area: '60.86', price: '578 170 000', lx: 16.36, ly: 67.14, poly: [[10.45,42.23],[10.45,60.87],[6.91,60.87],[6.91,73.42],[10.45,73.42],[10.45,86.62],[23.01,86.62],[23.01,55.2],[30.98,55.2],[30.98,42.23]] },
+                    { slot: 7, rooms: 2, area: '80.16', price: '761 520 000', lx: 18.84, ly: 23.42, poly: [[6.91,10.04],[6.91,22.4],[10.45,22.4],[10.45,40.02],[31.01,40.02],[31.01,21.39],[46.07,21.39],[46.07,6.81],[10.42,6.81],[10.42,10.04]] },
+                ],
+
+                demoFloorMatrix: {
+                    5: [
+                        { status: 'AVAILABLE' },
+                        { status: 'BOOKED', paid: 25, buyerShort: 'Toshmatova D.', buyerFull: 'Toshmatova Dilnoza' },
+                        { status: 'AVAILABLE' },
+                        { status: 'SOLD', paid: 85, buyerShort: 'Usmonov J.', buyerFull: 'Usmonov Jamshid' },
+                        { status: 'AVAILABLE' },
+                        { status: 'SOLD', paid: 68, buyerShort: 'Karimov R.', buyerFull: 'Karimov Rustam' },
+                        { status: 'AVAILABLE' },
+                    ],
+                    4: [
+                        { status: 'SOLD', paid: 100, buyerShort: 'Qodirov S.', buyerFull: 'Qodirov Sardor' },
+                        { status: 'AVAILABLE' },
+                        { status: 'AVAILABLE' },
+                        { status: 'SOLD', paid: 55, buyerShort: 'Nazarov A.', buyerFull: 'Nazarov Azizbek' },
+                        { status: 'SOLD', paid: 74, buyerShort: 'Ergasheva M.', buyerFull: 'Ergasheva Malika' },
+                        { status: 'SOLD', paid: 92, buyerShort: 'Rahimova Sh.', buyerFull: 'Rahimova Shahnoza' },
+                        { status: 'AVAILABLE' },
+                    ],
+                    3: [
+                        { status: 'SOLD', paid: 90, buyerShort: 'Saidova N.', buyerFull: 'Saidova Nilufar' },
+                        { status: 'SOLD', paid: 45, buyerShort: 'Islomov F.', buyerFull: 'Islomov Farhod' },
+                        { status: 'SOLD', paid: 70, buyerShort: 'Abdullayev B.', buyerFull: 'Abdullayev Bobur' },
+                        { status: 'AVAILABLE' },
+                        { status: 'SOLD', paid: 100, buyerShort: 'Xolmatov D.', buyerFull: 'Xolmatov Davron' },
+                        { status: 'SOLD', paid: 62, buyerShort: 'Murodova L.', buyerFull: 'Murodova Lola' },
+                        { status: 'AVAILABLE' },
+                    ],
+                    2: [
+                        { status: 'AVAILABLE' },
+                        { status: 'SOLD', paid: 78, buyerShort: 'Zokirov U.', buyerFull: 'Zokirov Ulugʻbek' },
+                        { status: 'AVAILABLE' },
+                        { status: 'BOOKED', paid: 20, buyerShort: 'Sodiqova Z.', buyerFull: 'Sodiqova Zarina' },
+                        { status: 'AVAILABLE' },
+                        { status: 'SOLD', paid: 52, buyerShort: 'Valiyev T.', buyerFull: 'Valiyev Timur' },
+                        { status: 'AVAILABLE' },
+                    ],
+                    1: [
+                        { status: 'AVAILABLE' },
+                        { status: 'AVAILABLE' },
+                        { status: 'SOLD', paid: 100, buyerShort: 'Hamidov R.', buyerFull: 'Hamidov Ruslan' },
+                        { status: 'AVAILABLE' },
+                        { status: 'SOLD', paid: 40, buyerShort: 'Sharipova G.', buyerFull: 'Sharipova Gulnora' },
+                        { status: 'AVAILABLE' },
+                        { status: 'AVAILABLE' },
+                    ],
+                },
+
+                get demoCurrentFloorMeta() {
+                    return this.demoFloors.find(f => f.floor === this.demoActiveFloor) || this.demoFloors[0];
+                },
+
+                get demoPlanApts() {
+                    const stMap = this.demoFloorMatrix[this.demoActiveFloor] || this.demoFloorMatrix[5];
+                    const offset = (this.demoActiveFloor - 1) * 7;
+                    return this.demoPlanTemplates.map((tpl, i) => ({
+                        ...tpl,
+                        number: String(offset + tpl.slot),
+                        ...(stMap[i] || { status: 'AVAILABLE' }),
+                    }));
+                },
+
+                get selectedDemoApt() {
+                    return this.demoPlanApts.find(a => a.slot === this.demoSelectedSlot) || this.demoPlanApts[0];
+                },
+
+                demoPolyStr(pts) {
+                    return (pts || []).map(p => p[0] + ',' + p[1]).join(' ');
+                },
+
+                openDemoFloor(flNum) {
+                    this.demoActiveFloor = flNum;
+                    this.demoView = 'floor';
+                    this.demoHoveredFloor = null;
+                    this.demoHoveredAptSlot = null;
+                    const firstAvail = this.demoPlanApts.find(a => a.status === 'AVAILABLE');
+                    this.demoSelectedSlot = firstAvail ? firstAvail.slot : 1;
+                },
+
+                demoRingStroke(pct) {
+                    const v = Number(pct || 0);
+                    if (v >= 75) return '#10b981';
+                    if (v >= 25) return '#f59e0b';
+                    return '#f43f5e';
+                },
+
+                demoRingOffset(pct) {
+                    const vis = Math.max(5, Math.min(100, Number(pct || 0)));
+                    return (113.1 * (1 - vis / 100)).toFixed(2);
+                },
+
+                setLang(l) {
+                    this.lang = l;
+                    fetch('?lang=' + l);
+                },
+
+                async submitDemo(e) {
+                    this.demoFormSubmitting = true;
+                    this.demoFormError = '';
+                    const formData = new FormData(e.target);
+                    formData.append('lang', this.lang);
+
+                    try {
+                        const resp = await fetch('{{ demo_submit_url }}', {
+                            method: 'POST',
+                            headers: {
+                                'X-CSRFToken': '{{ csrf_token }}',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            },
+                            body: formData
+                        });
+                        const res = await resp.json();
+                        if (res.success) {
+                            this.demoFormSubmitted = true;
+                        } else {
+                            this.demoFormError = res.message || 'Xatolik yuz berdi.';
+                        }
+                    } catch (err) {
+                        this.demoFormError = 'Server bilan aloqa uzildi. Iltimos qaytadan urinib koʻring.';
+                    } finally {
+                        this.demoFormSubmitting = false;
+                    }
+                }
+            };
+        }
+    </script>
 </head>
 <body class="bg-slate-900 text-slate-100 font-sans antialiased selection:bg-emerald-500 selection:text-white"
-      x-data="{
-          lang: '{{ current_lang|default:'uz' }}',
-          mobileMenuOpen: false,
-          privacyModalOpen: false,
-          termsModalOpen: false,
-          demoFormSubmitting: false,
-          demoFormSubmitted: false,
-          demoFormError: '',
-          
-          // Mini-shaxmatka interactive widget state
-          selectedApt: { number: '42', floor: 4, rooms: 3, area: '78.5', price: '706 500 000', status: 'AVAILABLE' },
-          apartments: [
-              { number: '51', floor: 5, rooms: 2, area: '56.0', price: '504 000 000', status: 'SOLD' },
-              { number: '52', floor: 5, rooms: 3, area: '78.5', price: '706 500 000', status: 'AVAILABLE' },
-              { number: '53', floor: 5, rooms: 4, area: '102.0', price: '918 000 000', status: 'BOOKED' },
-              { number: '41', floor: 4, rooms: 2, area: '56.0', price: '504 000 000', status: 'AVAILABLE' },
-              { number: '42', floor: 4, rooms: 3, area: '78.5', price: '706 500 000', status: 'AVAILABLE' },
-              { number: '43', floor: 4, rooms: 4, area: '102.0', price: '918 000 000', status: 'SOLD' },
-              { number: '31', floor: 3, rooms: 2, area: '56.0', price: '504 000 000', status: 'SOLD' },
-              { number: '32', floor: 3, rooms: 3, area: '78.5', price: '706 500 000', status: 'BOOKED' },
-              { number: '33', floor: 3, rooms: 4, area: '102.0', price: '918 000 000', status: 'AVAILABLE' }
-          ],
-          
-          setLang(l) {
-              this.lang = l;
-              fetch('?lang=' + l);
-          },
-          
-          async submitDemo(e) {
-              this.demoFormSubmitting = true;
-              this.demoFormError = '';
-              const formData = new FormData(e.target);
-              formData.append('lang', this.lang);
-              
-              try {
-                  const resp = await fetch('{{ demo_submit_url }}', {
-                      method: 'POST',
-                      headers: {
-                          'X-CSRFToken': '{{ csrf_token }}',
-                          'X-Requested-With': 'XMLHttpRequest'
-                      },
-                      body: formData
-                  });
-                  const res = await resp.json();
-                  if (res.success) {
-                      this.demoFormSubmitted = true;
-                  } else {
-                      this.demoFormError = res.message || 'Xatolik yuz berdi.';
-                  }
-              } catch (err) {
-                  this.demoFormError = 'Server bilan aloqa uzildi. Iltimos qaytadan urinib koʻring.';
-              } finally {
-                  this.demoFormSubmitting = false;
-              }
-          }
-      }">
+      x-data="landingApp()"
+      @keydown.escape.window="privacyModalOpen = false; termsModalOpen = false">
 
     <!-- Top Navigation Bar -->
     <header class="sticky top-0 z-50 backdrop-blur-md bg-slate-900/85 border-b border-slate-800">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-20 flex items-center justify-between gap-4">
             <!-- Brand Logo with official TrustBuilding logo icon -->
-            <a href="#hero" class="flex items-center gap-2.5 group">
+            <a href="#hero" class="flex items-center gap-2.5 shrink-0 group">
                 <img src="{% static 'images/logo_icon_white.png' %}" alt="TrustBuilding Logo" class="h-9 w-auto object-contain transition group-hover:scale-105">
-                <span class="font-black text-2xl tracking-tight text-white">Trust<span class="text-emerald-400">Building</span></span>
+                <span class="font-black text-xl xl:text-2xl tracking-tight text-white">Trust<span class="text-emerald-400">Building</span></span>
             </a>
 
             <!-- Desktop Nav Links -->
-            <nav class="hidden md:flex items-center gap-8 text-sm font-medium text-slate-300">
-                <a href="#shaxmatka" class="hover:text-emerald-400 transition" x-text="lang === 'uz' ? 'Shaxmatka' : 'Шахматка'">Shaxmatka</a>
-                <a href="#telegram-bot" class="hover:text-emerald-400 transition" x-text="lang === 'uz' ? 'Telegram Kokpit' : 'Telegram Кокпит'">Telegram Kokpit</a>
-                <a href="#moliya" class="hover:text-emerald-400 transition" x-text="lang === 'uz' ? 'Moliya & Kassa' : 'Финансы и Касса'">Moliya & Kassa</a>
-                <a href="#shartnomalar" class="hover:text-emerald-400 transition" x-text="lang === 'uz' ? 'Shartnomalar' : 'Договоры'">Shartnomalar</a>
-                <a href="#taqqoslash" class="hover:text-emerald-400 transition" x-text="lang === 'uz' ? 'Taqqoslash' : 'Сравнение'">Taqqoslash</a>
-                <a href="#aloqa" class="hover:text-emerald-400 transition" x-text="lang === 'uz' ? 'Aloqa' : 'Контакты'">Aloqa</a>
+            <nav aria-label="Primary" class="hidden xl:flex items-center gap-4 2xl:gap-6 text-[13px] font-medium text-slate-300">
+                <a href="#explorer" class="text-emerald-300 hover:text-emerald-400 transition whitespace-nowrap" x-text="lang === 'uz' ? '3D Eksplorer' : '3D Эксплорер'">3D Eksplorer</a>
+                <a href="#shaxmatka" class="hover:text-emerald-400 transition whitespace-nowrap" x-text="lang === 'uz' ? 'Shaxmatka' : 'Шахматка'">Shaxmatka</a>
+                <a href="#telegram-bot" class="hover:text-emerald-400 transition whitespace-nowrap">Telegram</a>
+                <a href="#moliya" class="hover:text-emerald-400 transition whitespace-nowrap" x-text="lang === 'uz' ? 'Moliya' : 'Финансы'">Moliya</a>
+                <a href="#shartnomalar" class="hover:text-emerald-400 transition whitespace-nowrap" x-text="lang === 'uz' ? 'Shartnomalar' : 'Договоры'">Shartnomalar</a>
+                <a href="#taqqoslash" class="hover:text-emerald-400 transition whitespace-nowrap" x-text="lang === 'uz' ? 'Taqqoslash' : 'Сравнение'">Taqqoslash</a>
+                <a href="#aloqa" class="hover:text-emerald-400 transition whitespace-nowrap" x-text="lang === 'uz' ? 'Aloqa' : 'Контакты'">Aloqa</a>
             </nav>
 
             <!-- Language Switcher & Action Buttons -->
-            <div class="hidden sm:flex items-center gap-4">
+            <div class="hidden sm:flex items-center gap-2.5 shrink-0">
                 <!-- Language Toggle -->
                 <div class="bg-slate-800/80 p-1 rounded-lg border border-slate-700/60 flex items-center text-xs font-semibold">
                     <button type="button" 
@@ -143,18 +264,18 @@
                 </div>
 
                 <!-- Tizimga kirish (Login) -->
-                <a href="{{ app_login_url }}" target="_blank" class="px-4 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700 transition">
-                    <span x-text="lang === 'uz' ? 'Tizimga kirish' : 'Вход в систему'">Tizimga kirish</span> &rarr;
+                <a href="{{ app_login_url }}" target="_blank" class="px-3.5 py-2 rounded-lg text-xs font-semibold text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700 transition whitespace-nowrap">
+                    <span x-text="lang === 'uz' ? 'Kirish' : 'Войти'">Kirish</span> &rarr;
                 </a>
 
                 <!-- Demo button -->
-                <a href="#demo-form" class="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-xs transition shadow-lg shadow-emerald-500/20">
+                <a href="#demo-form" class="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-xs transition shadow-lg shadow-emerald-500/20 whitespace-nowrap">
                     <span x-text="lang === 'uz' ? 'Demoni koʻrish' : 'Запросить демо'">Demoni koʻrish</span>
                 </a>
             </div>
 
             <!-- Mobile Menu Toggle Button -->
-            <button @click="mobileMenuOpen = !mobileMenuOpen" class="md:hidden text-slate-400 hover:text-white p-2">
+            <button @click="mobileMenuOpen = !mobileMenuOpen" aria-label="Menu" class="xl:hidden text-slate-400 hover:text-white p-2">
                 <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16m-7 6h7"></path>
                 </svg>
@@ -162,24 +283,26 @@
         </div>
 
         <!-- Mobile Dropdown Menu -->
-        <div x-show="mobileMenuOpen" x-cloak class="md:hidden bg-slate-800 border-b border-slate-700 px-4 py-4 space-y-3">
-            <a href="#shaxmatka" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400">Shaxmatka</a>
-            <a href="#telegram-bot" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400">Telegram Kokpit</a>
-            <a href="#moliya" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400">Moliya & Kassa</a>
-            <a href="#shartnomalar" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400">Shartnomalar</a>
-            <a href="#taqqoslash" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400">Taqqoslash</a>
-            <a href="#aloqa" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400">Aloqa</a>
+        <div x-show="mobileMenuOpen" x-cloak class="xl:hidden bg-slate-800 border-b border-slate-700 px-4 py-4 space-y-3">
+            <a href="#explorer" @click="mobileMenuOpen = false" class="block text-sm font-semibold text-emerald-300 hover:text-emerald-400" x-text="lang === 'uz' ? '3D Eksplorer' : '3D Эксплорер'">3D Eksplorer</a>
+            <a href="#shaxmatka" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400" x-text="lang === 'uz' ? 'Shaxmatka' : 'Шахматка'">Shaxmatka</a>
+            <a href="#telegram-bot" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400" x-text="lang === 'uz' ? 'Telegram Kokpit' : 'Telegram Кокпит'">Telegram Kokpit</a>
+            <a href="#moliya" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400" x-text="lang === 'uz' ? 'Moliya & Kassa' : 'Финансы и Касса'">Moliya & Kassa</a>
+            <a href="#shartnomalar" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400" x-text="lang === 'uz' ? 'Shartnomalar' : 'Договоры'">Shartnomalar</a>
+            <a href="#taqqoslash" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400" x-text="lang === 'uz' ? 'Taqqoslash' : 'Сравнение'">Taqqoslash</a>
+            <a href="#aloqa" @click="mobileMenuOpen = false" class="block text-sm font-medium text-slate-300 hover:text-emerald-400" x-text="lang === 'uz' ? 'Aloqa' : 'Контакты'">Aloqa</a>
             
             <div class="pt-3 border-t border-slate-700 flex items-center justify-between">
                 <div class="flex gap-2">
                     <button @click="setLang('uz')" :class="lang === 'uz' ? 'bg-emerald-500 text-white' : 'text-slate-400'" class="px-3 py-1 rounded text-xs font-bold">UZ</button>
                     <button @click="setLang('ru')" :class="lang === 'ru' ? 'bg-emerald-500 text-white' : 'text-slate-400'" class="px-3 py-1 rounded text-xs font-bold">RU</button>
                 </div>
-                <a href="{{ app_login_url }}" target="_blank" class="text-xs font-semibold text-emerald-400">Tizimga kirish &rarr;</a>
+                <a href="{{ app_login_url }}" target="_blank" class="text-xs font-semibold text-emerald-400" x-text="lang === 'uz' ? 'Tizimga kirish →' : 'Войти в систему →'">Tizimga kirish &rarr;</a>
             </div>
         </div>
     </header>
 
+    <main>
     <!-- SECTION 1: HERO HOOK -->
     <section id="hero" class="relative overflow-hidden pt-16 pb-24 md:pt-24 md:pb-32 gradient-glow">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center relative z-10">
@@ -195,21 +318,21 @@
             <h1 class="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-extrabold text-white tracking-tight leading-[1.1] max-w-5xl mx-auto">
                 <span x-show="lang === 'uz'">
                     Qurilish biznesingizni toʻliq nazoratga oling: <br class="hidden sm:inline">
-                    <span class="bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 bg-clip-text text-transparent">Shaxmatkadan to Telegram kokpitgacha.</span>
+                    <span class="bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 bg-clip-text text-transparent">3D Eksplorer va shaxmatkadan Telegram kokpitgacha.</span>
                 </span>
                 <span x-show="lang === 'ru'" x-cloak>
                     Полный контроль строительного бизнеса: <br class="hidden sm:inline">
-                    <span class="bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 bg-clip-text text-transparent">от интерактивной шахматки до Telegram-кокпита.</span>
+                    <span class="bg-gradient-to-r from-emerald-400 via-teal-300 to-cyan-400 bg-clip-text text-transparent">от 3D-эксплорера и шахматки до Telegram-кокпита.</span>
                 </span>
             </h1>
 
             <!-- Subheadline -->
             <p class="mt-6 text-lg sm:text-xl text-slate-400 max-w-3xl mx-auto leading-relaxed">
                 <span x-show="lang === 'uz'">
-                    Excel jadvallaridagi chalkashliklar, ikki marta sotilgan xonadonlar va kechikkan toʻlovlar bilan xayrlashing. Savdo, moliya, KO-1 kassa va shartnomalar — bitta xavfsiz tizimda.
+                    Excel jadvallaridagi chalkashliklar, ikki marta sotilgan xonadonlar va kechikkan toʻlovlar bilan xayrlashing. AI 3D bino eksploreri, shaxmatka, KO-1 kassa va shartnomalar — bitta xavfsiz tizimda.
                 </span>
                 <span x-show="lang === 'ru'" x-cloak>
-                    Забудьте о хаосе в Excel, риске двойных продаж квартир и забытых должниках. Продажи, мультивалютная касса КО-1, договоры и отчеты руководству — в единой защищенной платформе.
+                    Забудьте о хаосе в Excel, риске двойных продаж квартир и забытых должниках. Интерактивный AI 3D-эксплорер, шахматка, мультивалютная касса КО-1 и договоры — в единой защищенной платформе.
                 </span>
             </p>
 
@@ -220,7 +343,11 @@
                     <span x-text="lang === 'uz' ? 'Bepul demoni koʻrish' : 'Запросить бесплатное демо'">Bepul demoni koʻrish</span>
                     <svg class="w-5 h-5 group-hover:translate-x-1 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"></path></svg>
                 </a>
-                <a href="https://t.me/{{ telegram_contact }}" target="_blank" class="w-full sm:w-auto px-8 py-4 bg-slate-800/80 hover:bg-slate-700/80 text-white font-bold rounded-xl text-base border border-slate-700 transition flex items-center justify-center gap-2.5">
+                <a href="#live-demo" class="w-full sm:w-auto px-7 py-4 bg-slate-800/90 hover:bg-slate-700 text-emerald-300 font-bold rounded-xl text-base border border-emerald-500/30 transition flex items-center justify-center gap-2">
+                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 10l-2 1m0 0l-2-1m2 1v2.5M20 7l-2 1m2-1l-2-1m2 1v2.5M14 4l-2-1-2 1M4 7l2-1M4 7l2 1M4 7v2.5M12 21l-2-1m2 1l2-1m-2 1v-2.5M6 18l-2-1v-2.5M18 18l2-1v-2.5"></path></svg>
+                    <span x-text="lang === 'uz' ? 'Jonli 3D Demo' : 'Живое 3D Демо'">Jonli 3D Demo</span>
+                </a>
+                <a href="https://t.me/{{ telegram_contact }}" target="_blank" class="w-full sm:w-auto px-7 py-4 bg-slate-800/80 hover:bg-slate-700/80 text-white font-bold rounded-xl text-base border border-slate-700 transition flex items-center justify-center gap-2.5">
                     <svg class="w-5 h-5 text-sky-400 fill-current" viewBox="0 0 24 24"><path d="M12 0C5.373 0 0 5.373 0 12s5.373 12 12 12 12-5.373 12-12S18.627 0 12 0zm5.894 8.221l-1.97 9.28c-.145.658-.537.818-1.084.508l-3-2.21-1.446 1.394c-.14.18-.357.295-.6.295-.002 0-.003 0-.005 0l.213-3.054 5.56-5.022c.24-.213-.054-.334-.373-.121l-6.869 4.326-2.96-.924c-.643-.204-.657-.643.136-.953l11.57-4.461c.537-.197 1.006.128.832.941z"/></svg>
                     <span x-text="lang === 'uz' ? 'Telegramda yozish (@' + '{{ telegram_contact }}' + ')' : 'Написать в Telegram'">Telegramda yozish</span>
                 </a>
@@ -233,7 +360,7 @@
                     <div class="text-xs text-slate-400 font-medium mt-1" x-text="lang === 'uz' ? 'Ikki marta sotish xavfi' : 'Риск двойных продаж'">Ikki marta sotish xavfi</div>
                 </div>
                 <div class="p-4 bg-slate-800/40 rounded-xl border border-slate-800">
-                    <div class="text-2xl font-black text-white">&lt; 30 soniya</div>
+                    <div class="text-2xl font-black text-white" x-text="lang === 'uz' ? '< 30 soniya' : '< 30 сек'">&lt; 30 soniya</div>
                     <div class="text-xs text-slate-400 font-medium mt-1" x-text="lang === 'uz' ? 'Rasmiy shartnoma generatsiyasi' : 'Генерация договора'">Rasmiy shartnoma generatsiyasi</div>
                 </div>
                 <div class="p-4 bg-slate-800/40 rounded-xl border border-slate-800">
@@ -267,7 +394,7 @@
                     </div>
                     <!-- Live High-Resolution ERP Screenshot -->
                     <div class="relative bg-slate-950">
-                        <img src="{% static 'landing/images/dashboard.png' %}" alt="TrustBuilding ERP Dashboard" class="w-full object-cover">
+                        <img src="{% static 'landing/images/dashboard.png' %}" alt="TrustBuilding ERP Boshqaruv Paneli" width="1920" height="1226" fetchpriority="high" decoding="async" class="w-full h-auto object-cover">
                     </div>
                 </div>
             </div>
@@ -345,15 +472,77 @@
         </div>
     </section>
 
-    <!-- SECTION 3: THE 4 CORE SUPERPOWERS -->
+    <!-- SECTION 3: THE 5 CORE SUPERPOWERS -->
     <section class="py-24 bg-slate-900">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-28">
             
-            <!-- Pillar 1: Shaxmatka -->
-            <div id="shaxmatka" class="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+            <!-- Pillar 1: 3D Bino va Qavat Eksploreri -->
+            <div id="explorer" class="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
                 <div class="space-y-6">
                     <div class="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-emerald-500/10 text-emerald-400 text-xs font-bold uppercase tracking-wider">
-                        🏢 01. Interaktiv Shaxmatka
+                        <span x-text="lang === 'uz' ? '🧊 01. AI 3D Bino va Qavat Eksploreri' : '🧊 01. AI 3D-Эксплорер зданий и этажей'">🧊 01. AI 3D Bino va Qavat Eksploreri</span>
+                    </div>
+                    <h2 class="text-3xl sm:text-4xl font-extrabold text-white" x-text="lang === 'uz' ? 'Bino fasadidan to xonadon tarhigacha — jonli 3D taqdimot' : 'От фасада жилого комплекса до планировки каждой квартиры'">
+                        Bino fasadidan to xonadon tarhigacha — jonli 3D taqdimot
+                    </h2>
+                    <p class="text-slate-400 text-base leading-relaxed" x-text="lang === 'uz' ? 'Savdo ofisida mijozga chizmalarni tushuntirish endi oson. Kun, quyosh botishi va tun yoritgichli fasaddan kerakli qavatni tanlang, qavat rejasida toʻlov foizi va holatini real vaqtda koʻring.' : 'Проводите эффектную презентацию в офисе продаж. Переключайте освещение фасада (День, Закат, Ночь), открывайте поэтажный план и показывайте статус и процент оплаты в реальном времени.'">
+                        Savdo ofisida mijozga chizmalarni tushuntirish endi oson. Kun, quyosh botishi va tun yoritgichli fasaddan kerakli qavatni tanlang, qavat rejasida toʻlov foizi va holatini real vaqtda koʻring.
+                    </p>
+                    <ul class="space-y-3 text-sm text-slate-300">
+                        <li class="flex items-center gap-3">
+                            <span class="text-emerald-400 font-bold">✓</span>
+                            <span x-text="lang === 'uz' ? 'AI yordamida qavat qatlamlari va xonadon chegaralarini avtomatik belgilash' : 'Авторазметка контуров этажей и квартир на планировках с помощью AI'">AI yordamida qavat qatlamlari va xonadon chegaralarini avtomatik belgilash</span>
+                        </li>
+                        <li class="flex items-center gap-3">
+                            <span class="text-emerald-400 font-bold">✓</span>
+                            <span x-text="lang === 'uz' ? 'Kun, quyosh botishi va tun rejimlari + fasad daraxt/tom niqobi' : 'Режимы освещения День, Закат и Ночь с аккуратной маской крон деревьев'">Kun, quyosh botishi va tun rejimlari + fasad daraxt/tom niqobi</span>
+                        </li>
+                        <li class="flex items-center gap-3">
+                            <span class="text-emerald-400 font-bold">✓</span>
+                            <span x-text="lang === 'uz' ? 'Fasad, qavat rejasi va shaxmatka bilan real-vaqtda sinxronizatsiya' : 'Мгновенная синхронизация с шахматкой продаж и договорами'">Fasad, qavat rejasi va shaxmatka bilan real-vaqtda sinxronizatsiya</span>
+                        </li>
+                    </ul>
+                    <div class="pt-2">
+                        <a href="#live-demo" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 text-sm font-bold transition">
+                            <span x-text="lang === 'uz' ? 'Jonli 3D demoni sinab koʻrish' : 'Попробовать в 3D Демо'">Jonli 3D demoni sinab koʻrish</span>
+                            <span>&darr;</span>
+                        </a>
+                    </div>
+                </div>
+                <!-- 3D Explorer Screenshot Frame -->
+                <div class="rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl overflow-hidden ring-1 ring-white/10 group">
+                    <div class="bg-slate-800/90 px-4 py-2.5 border-b border-slate-700/80 flex items-center justify-between text-xs">
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80 inline-block"></span>
+                            <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block"></span>
+                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block"></span>
+                        </div>
+                        <span class="text-[11px] font-mono text-slate-400 truncate mx-2">app.trust-building.uz/explorer/building/2/</span>
+                        <span class="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded whitespace-nowrap" x-text="lang === 'uz' ? 'Minor Avenue • Blok 1' : 'Minor Avenue • Блок 1'">Minor Avenue • Blok 1</span>
+                    </div>
+                    <img src="{% static 'landing/images/explorer_presentation.png' %}" alt="TrustBuilding 3D Bino va Qavat Eksploreri" width="1920" height="1226" loading="lazy" decoding="async" class="w-full h-auto object-cover">
+                </div>
+            </div>
+
+            <!-- Pillar 2: Shaxmatka -->
+            <div id="shaxmatka" class="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
+                <!-- Shaxmatka Live Screenshot Frame -->
+                <div class="order-2 lg:order-1 rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl overflow-hidden ring-1 ring-white/10 group">
+                    <div class="bg-slate-800/90 px-4 py-2.5 border-b border-slate-700/80 flex items-center justify-between text-xs">
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80 inline-block"></span>
+                            <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block"></span>
+                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block"></span>
+                        </div>
+                        <span class="text-[11px] font-mono text-slate-400 truncate mx-2">app.trust-building.uz/buildings/2/matrix/</span>
+                        <span class="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded whitespace-nowrap" x-text="lang === 'uz' ? 'Minor Avenue — Blok 1 (35 ta xonadon)' : 'Minor Avenue — Блок 1 (35 квартир)'">Minor Avenue — Blok 1 (35 ta xonadon)</span>
+                    </div>
+                    <img src="{% static 'landing/images/matrix.png' %}" alt="TrustBuilding Shaxmatka Ekran" width="1920" height="1226" loading="lazy" decoding="async" class="w-full h-auto object-cover">
+                </div>
+
+                <div class="space-y-6 order-1 lg:order-2">
+                    <div class="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-emerald-500/10 text-emerald-400 text-xs font-bold uppercase tracking-wider">
+                        <span x-text="lang === 'uz' ? '🏢 02. Interaktiv Shaxmatka' : '🏢 02. Интерактивная шахматка'">🏢 02. Interaktiv Shaxmatka</span>
                     </div>
                     <h2 class="text-3xl sm:text-4xl font-extrabold text-white" x-text="lang === 'uz' ? 'Birgina ekran orqali butun turar-joy majmuasi nazorati' : 'Вся шахматка жилого комплекса на одном экране'">
                         Birgina ekran orqali butun turar-joy majmuasi nazorati
@@ -376,54 +565,13 @@
                         </li>
                     </ul>
                 </div>
-                <!-- Shaxmatka Live Screenshot Frame -->
-                <div class="rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl overflow-hidden ring-1 ring-white/10 group">
-                    <div class="bg-slate-800/90 px-4 py-2.5 border-b border-slate-700/80 flex items-center justify-between text-xs">
-                        <div class="flex items-center gap-1.5">
-                            <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80 inline-block"></span>
-                            <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block"></span>
-                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block"></span>
-                        </div>
-                        <span class="text-[11px] font-mono text-slate-400">app.trust-building.uz/buildings/7/matrix/</span>
-                        <span class="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">Ahmad Ali (48 ta xonadon, 2 ta blok)</span>
-                    </div>
-                    <img src="{% static 'landing/images/matrix.png' %}" alt="TrustBuilding Shaxmatka Ekran" class="w-full object-cover">
-                </div>
             </div>
 
-            <!-- Pillar 2: Telegram CEO Cockpit -->
+            <!-- Pillar 3: Telegram CEO Cockpit -->
             <div id="telegram-bot" class="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-                <div class="order-2 lg:order-1 rounded-2xl p-6 bg-gradient-to-tr from-slate-800 to-slate-800/40 border border-slate-700 shadow-xl font-mono text-xs">
-                    <!-- Telegram Simulated Bubble -->
-                    <div class="bg-slate-900 p-5 rounded-2xl border border-slate-700 shadow-md space-y-3 max-w-md mx-auto">
-                        <div class="flex items-center justify-between border-b border-slate-800 pb-2">
-                            <div class="flex items-center gap-2">
-                                <div class="w-6 h-6 rounded-full bg-sky-500 flex items-center justify-center text-white text-[10px]">🤖</div>
-                                <span class="font-bold text-sky-400">TrustBuilding Bot</span>
-                            </div>
-                            <span class="text-[10px] text-slate-500">20:00</span>
-                        </div>
-                        <div class="text-white space-y-2 text-xs leading-relaxed">
-                            <div class="font-bold text-emerald-400">📊 BUGUNGI KUNLIK KOKPIT (09.11.2026)</div>
-                            <div>🏢 <b>Bugungi savdo:</b> 2 ta xonadon shartnomalandi ($140,000)</div>
-                            <div>💵 <b>Tushgan toʻlovlar:</b> 380,000,000 UZS<br>
-                                &nbsp;&nbsp;├─ Naqd kassa: 210,000,000 UZS<br>
-                                &nbsp;&nbsp;└─ Bank x/r: 170,000,000 UZS
-                            </div>
-                            <div>⚠️ <b>Kechikkan qarzdorlar:</b> 14 ta mijoz (&gt;15 kun)<br>
-                                &nbsp;&nbsp;└─ Jami kechikkan qarz: 1,240,000,000 UZS
-                            </div>
-                            <div>🏦 <b>Joriy kassa qoldiqlari:</b><br>
-                                &nbsp;&nbsp;├─ Asosiy kassa: 450,000,000 UZS<br>
-                                &nbsp;&nbsp;└─ Bank x/r: 2,150,000,000 UZS
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="space-y-6 order-1 lg:order-2">
+                <div class="space-y-6">
                     <div class="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-sky-500/10 text-sky-400 text-xs font-bold uppercase tracking-wider">
-                        📱 02. Telegram CEO Kokpit
+                        <span x-text="lang === 'uz' ? '📱 03. Telegram CEO Kokpit' : '📱 03. Telegram Кокпит руководителя'">📱 03. Telegram CEO Kokpit</span>
                     </div>
                     <h2 class="text-3xl sm:text-4xl font-extrabold text-white" x-text="lang === 'uz' ? 'Rahbar uchun shaxsiy boshqaruv kabinasi — toʻgʻridan-toʻgʻri smartfonda' : 'Личный кабинет учредителя прямо в Telegram'">
                         Rahbar uchun shaxsiy boshqaruv kabinasi — toʻgʻridan-toʻgʻri smartfonda
@@ -440,15 +588,89 @@
                             <span class="text-sky-400 font-bold">✓</span>
                             <span x-text="lang === 'uz' ? 'Toʻgʻridan-toʻgʻri telefoningizdan xavfsiz tasdiqlash' : 'Моментальные алерты о просрочках'">Toʻgʻridan-toʻgʻri telefoningizdan xavfsiz tasdiqlash</span>
                         </li>
+                        <li class="flex items-center gap-3">
+                            <span class="text-sky-400 font-bold">✓</span>
+                            <span x-text="lang === 'uz' ? 'Toʻliq oʻzbek va rus tillarida interfeys' : 'Полный интерфейс на русском и узбекском'">Toʻliq oʻzbek va rus tillarida interfeys</span>
+                        </li>
                     </ul>
+                </div>
+
+                <div class="rounded-2xl p-6 bg-gradient-to-tr from-slate-800 to-slate-800/40 border border-slate-700 shadow-xl font-mono text-xs">
+                    <!-- Telegram Simulated Bubble -->
+                    <div class="bg-slate-900 p-5 rounded-2xl border border-slate-700 shadow-md space-y-3 max-w-md mx-auto">
+                        <div class="flex items-center justify-between border-b border-slate-800 pb-2">
+                            <div class="flex items-center gap-2">
+                                <div class="w-6 h-6 rounded-full bg-sky-500 flex items-center justify-center text-white text-[10px]">🤖</div>
+                                <span class="font-bold text-sky-400">TrustBuilding Bot</span>
+                            </div>
+                            <span class="text-[10px] text-slate-500">20:00</span>
+                        </div>
+                        <div x-show="lang === 'uz'" class="text-white space-y-2 text-xs leading-relaxed">
+                            <div class="font-bold text-emerald-400">📊 BUGUNGI KUNLIK KOKPIT</div>
+                            <div>🏢 <b>Bugungi savdo:</b> 2 ta xonadon shartnomalandi (1 680 000 000 UZS)</div>
+                            <div>💵 <b>Tushgan toʻlovlar:</b> 380,000,000 UZS<br>
+                                &nbsp;&nbsp;├─ Naqd kassa: 210,000,000 UZS<br>
+                                &nbsp;&nbsp;└─ Bank x/r: 170,000,000 UZS
+                            </div>
+                            <div>⚠️ <b>Kechikkan qarzdorlar:</b> 14 ta mijoz (&gt;15 kun)<br>
+                                &nbsp;&nbsp;└─ Jami kechikkan qarz: 1,240,000,000 UZS
+                            </div>
+                            <div>🏦 <b>Joriy kassa qoldiqlari:</b><br>
+                                &nbsp;&nbsp;├─ Asosiy kassa: 450,000,000 UZS<br>
+                                &nbsp;&nbsp;└─ Bank x/r: 2,150,000,000 UZS
+                            </div>
+                        </div>
+                        <div x-show="lang === 'ru'" x-cloak class="text-white space-y-2 text-xs leading-relaxed">
+                            <div class="font-bold text-emerald-400">📊 ЕЖЕДНЕВНЫЙ КОКПИТ</div>
+                            <div>🏢 <b>Продажи за сегодня:</b> 2 квартиры (1 680 000 000 UZS)</div>
+                            <div>💵 <b>Поступления:</b> 380,000,000 UZS<br>
+                                &nbsp;&nbsp;├─ Наличная касса: 210,000,000 UZS<br>
+                                &nbsp;&nbsp;└─ Банк р/с: 170,000,000 UZS
+                            </div>
+                            <div>⚠️ <b>Просрочки оплаты:</b> 14 клиентов (&gt;15 дней)<br>
+                                &nbsp;&nbsp;└─ Сумма просрочки: 1,240,000,000 UZS
+                            </div>
+                            <div>🏦 <b>Остатки на счетах:</b><br>
+                                &nbsp;&nbsp;├─ Основная касса: 450,000,000 UZS<br>
+                                &nbsp;&nbsp;└─ Банк р/с: 2,150,000,000 UZS
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
 
-            <!-- Pillar 3: Multi-Kassa & KO-1 -->
+            <!-- Pillar 4: Multi-Kassa & KO-1 -->
             <div id="moliya" class="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-                <div class="space-y-6">
+                <!-- Finance Live Multi-Kassa with Floating Receipt Preview -->
+                <div class="order-2 lg:order-1 relative">
+                    <div class="rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl overflow-hidden ring-1 ring-white/10 group">
+                        <div class="bg-slate-800/90 px-4 py-2.5 border-b border-slate-700/80 flex items-center justify-between text-xs">
+                            <div class="flex items-center gap-1.5">
+                                <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80 inline-block"></span>
+                                <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block"></span>
+                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block"></span>
+                            </div>
+                            <span class="text-[11px] font-mono text-slate-400 truncate mx-2">app.trust-building.uz/finance/</span>
+                            <span class="text-[10px] font-semibold text-teal-400 bg-teal-500/10 px-2 py-0.5 rounded whitespace-nowrap" x-text="lang === 'uz' ? 'Moliya & Pul Oqimi (DDS)' : 'Финансы и ДДС'">Moliya & Pul Oqimi (DDS)</span>
+                        </div>
+                        <img src="{% static 'landing/images/finance.png' %}" alt="TrustBuilding Kassa va Moliya" width="2880" height="1900" loading="lazy" decoding="async" class="w-full h-auto object-cover">
+                    </div>
+                    <!-- Overlapping KO-1 Receipt Preview Card -->
+                    <div class="hidden sm:block absolute -bottom-6 -right-4 w-72 rounded-xl border border-slate-600/80 bg-slate-900/95 shadow-2xl p-2.5 backdrop-blur-md">
+                        <div class="flex items-center justify-between text-[10px] font-bold text-slate-300 pb-1.5 mb-1.5 border-b border-slate-800">
+                            <span class="flex items-center gap-1.5 text-teal-400">
+                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                                <span x-text="lang === 'uz' ? 'Rasmiy KO-1 Shakli' : 'Форма КО-1'">Rasmiy KO-1 Shakli</span>
+                            </span>
+                            <span class="text-emerald-400 font-mono" x-text="lang === 'uz' ? '1-klikda chop etish' : 'Печать в 1 клик'">1-klikda chop etish</span>
+                        </div>
+                        <img src="{% static 'landing/images/receipt.png' %}" alt="KO-1 Rasmiy Kvitansiya" width="2244" height="1306" loading="lazy" decoding="async" class="w-full h-auto rounded border border-slate-700/60 object-cover shadow-md">
+                    </div>
+                </div>
+
+                <div class="space-y-6 order-1 lg:order-2">
                     <div class="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-teal-500/10 text-teal-400 text-xs font-bold uppercase tracking-wider">
-                        💵 03. Koʻp hisobli Kassa va KO-1 Kvitansiyalari
+                        <span x-text="lang === 'uz' ? '💵 04. Koʻp hisobli Kassa va KO-1 Kvitansiyalari' : '💵 04. Мультикасса и квитанции КО-1'">💵 04. Koʻp hisobli Kassa va KO-1 Kvitansiyalari</span>
                     </div>
                     <h2 class="text-3xl sm:text-4xl font-extrabold text-white" x-text="lang === 'uz' ? 'Naqd, Bank, Karta va Barter — toʻliq moliyaviy shaffoflik' : 'Мультикасса и официальные квитанции КО-1'">
                         Naqd, Bank, Karta va Barter — toʻliq moliyaviy shaffoflik
@@ -467,53 +689,13 @@
                         </li>
                     </ul>
                 </div>
-                <!-- Finance Live Multi-Kassa with Floating Receipt Preview -->
-                <div class="relative">
-                    <div class="rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl overflow-hidden ring-1 ring-white/10 group">
-                        <div class="bg-slate-800/90 px-4 py-2.5 border-b border-slate-700/80 flex items-center justify-between text-xs">
-                            <div class="flex items-center gap-1.5">
-                                <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80 inline-block"></span>
-                                <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block"></span>
-                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block"></span>
-                            </div>
-                            <span class="text-[11px] font-mono text-slate-400">app.trust-building.uz/finance/</span>
-                            <span class="text-[10px] font-semibold text-teal-400 bg-teal-500/10 px-2 py-0.5 rounded">Moliya & Pul Oqimi (DDS)</span>
-                        </div>
-                        <img src="{% static 'landing/images/finance.png' %}" alt="TrustBuilding Kassa va Moliya" class="w-full object-cover">
-                    </div>
-                    <!-- Overlapping KO-1 Receipt Preview Card -->
-                    <div class="hidden sm:block absolute -bottom-6 -right-4 w-72 rounded-xl border border-slate-600/80 bg-slate-900/95 shadow-2xl p-2.5 backdrop-blur-md">
-                        <div class="flex items-center justify-between text-[10px] font-bold text-slate-300 pb-1.5 mb-1.5 border-b border-slate-800">
-                            <span class="flex items-center gap-1.5 text-teal-400">
-                                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
-                                Rasmiy KO-1 Shakli
-                            </span>
-                            <span class="text-emerald-400 font-mono">1-klikda chop etish</span>
-                        </div>
-                        <img src="{% static 'landing/images/receipt.png' %}" alt="KO-1 Rasmiy Kvitansiya" class="w-full rounded border border-slate-700/60 object-cover shadow-md">
-                    </div>
-                </div>
             </div>
 
-            <!-- Pillar 4: Shartnoma & SMS -->
+            <!-- Pillar 5: Shartnoma & SMS -->
             <div id="shartnomalar" class="grid grid-cols-1 lg:grid-cols-2 gap-12 items-center">
-                <!-- Contract Live Screenshot Frame -->
-                <div class="order-2 lg:order-1 rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl overflow-hidden ring-1 ring-white/10 group">
-                    <div class="bg-slate-800/90 px-4 py-2.5 border-b border-slate-700/80 flex items-center justify-between text-xs">
-                        <div class="flex items-center gap-1.5">
-                            <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80 inline-block"></span>
-                            <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block"></span>
-                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block"></span>
-                        </div>
-                        <span class="text-[11px] font-mono text-slate-400">app.trust-building.uz/contract/6/</span>
-                        <span class="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded">Shartnoma #3 & Toʻlov Grafigi</span>
-                    </div>
-                    <img src="{% static 'landing/images/contract.png' %}" alt="TrustBuilding Shartnoma Tafsilotlari" class="w-full object-cover">
-                </div>
-
-                <div class="space-y-6 order-1 lg:order-2">
+                <div class="space-y-6">
                     <div class="inline-flex items-center gap-2 px-3 py-1 rounded-md bg-emerald-500/10 text-emerald-400 text-xs font-bold uppercase tracking-wider">
-                        📄 04. 1-Klik Shartnoma & Eskiz SMS
+                        <span x-text="lang === 'uz' ? '📄 05. 1-Klik Shartnoma & Eskiz SMS' : '📄 05. Договор в 1 клик и Eskiz SMS'">📄 05. 1-Klik Shartnoma & Eskiz SMS</span>
                     </div>
                     <h2 class="text-3xl sm:text-4xl font-extrabold text-white" x-text="lang === 'uz' ? 'Yuridik hujjatlar 10 soniyada, SMS eslatmalar esa avtomatik' : 'Договор за 10 секунд и авто-SMS должникам'">
                         Yuridik hujjatlar 10 soniyada, SMS eslatmalar esa avtomatik
@@ -532,110 +714,470 @@
                         </li>
                     </ul>
                 </div>
+
+                <!-- Contract Live Screenshot Frame -->
+                <div class="rounded-2xl border border-slate-700/80 bg-slate-900 shadow-2xl overflow-hidden ring-1 ring-white/10 group">
+                    <div class="bg-slate-800/90 px-4 py-2.5 border-b border-slate-700/80 flex items-center justify-between text-xs">
+                        <div class="flex items-center gap-1.5">
+                            <span class="w-2.5 h-2.5 rounded-full bg-rose-500/80 inline-block"></span>
+                            <span class="w-2.5 h-2.5 rounded-full bg-amber-500/80 inline-block"></span>
+                            <span class="w-2.5 h-2.5 rounded-full bg-emerald-500/80 inline-block"></span>
+                        </div>
+                        <span class="text-[11px] font-mono text-slate-400 truncate mx-2">app.trust-building.uz/contract/42/</span>
+                        <span class="text-[10px] font-semibold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded whitespace-nowrap" x-text="lang === 'uz' ? 'Shartnoma #42 & Toʻlov Grafigi' : 'Договор #42 и график'">Shartnoma #42 & Toʻlov Grafigi</span>
+                    </div>
+                    <img src="{% static 'landing/images/contract.png' %}" alt="TrustBuilding Shartnoma Tafsilotlari" width="3000" height="1402" loading="lazy" decoding="async" class="w-full h-auto object-cover">
+                </div>
             </div>
 
         </div>
     </section>
 
-    <!-- SECTION 4: INTERACTIVE MINI-SHAXMATKA DEMO -->
-    <section class="py-20 bg-slate-950 border-t border-slate-800">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-            <div class="max-w-3xl mx-auto mb-12">
-                <span class="text-xs font-bold text-emerald-400 uppercase tracking-widest block mb-2" x-text="lang === 'uz' ? 'Oʻzingiz sinab koʻring' : 'Интерактивная демо-проба'">
-                    Oʻzingiz sinab koʻring
+    <!-- SECTION 4: INTERACTIVE 3D EXPLORER & FLOOR-PLAN SIMULATOR -->
+    <section id="live-demo" class="py-24 bg-slate-950 border-t border-slate-800">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="text-center max-w-3xl mx-auto mb-10">
+                <span class="text-xs font-bold text-emerald-400 uppercase tracking-widest block mb-2" x-text="lang === 'uz' ? 'Oʻzingiz sinab koʻring • Interaktiv 3D Taʼsurot' : 'Интерактивная демо-проба • 3D-Эксплорер'">
+                    Oʻzingiz sinab koʻring • Interaktiv 3D Taʼsurot
                 </span>
-                <h2 class="text-3xl sm:text-4xl font-extrabold text-white" x-text="lang === 'uz' ? 'Jonli interaktiv shaxmatka simulyatori' : 'Попробуйте шахматку в действии'">
-                    Jonli interaktiv shaxmatka simulyatori
+                <h2 class="text-3xl sm:text-4xl font-extrabold text-white" x-text="lang === 'uz' ? 'Jonli 3D Bino va Qavat Rejasi Simulyatori' : 'Интерактивный симулятор 3D-здания и планировок'">
+                    Jonli 3D Bino va Qavat Rejasi Simulyatori
                 </h2>
-                <p class="text-slate-400 mt-3 text-sm sm:text-base" x-text="lang === 'uz' ? 'Quyidagi xonadonlardan birini bosing va tizim qanday tezkor maʼlumot berishini amalda koʻring:' : 'Нажмите на любую квартиру ниже, чтобы увидеть мгновенную карточку с расчетом цены:'">
-                    Quyidagi xonadonlardan birini bosing va tizim qanday tezkor maʼlumot berishini amalda koʻring:
+                <p class="text-slate-400 mt-3 text-sm sm:text-base" x-text="lang === 'uz' ? 'Bino qavatlarini bosing, kun va tun rejimlarini almashtiring, qavat rejasida toʻlov foizi va xonadon maʼlumotlarini tekshiring:' : 'Нажимайте на этажи фасада, переключайте освещение (День / Закат / Ночь) и проверяйте статусы квартир прямо на плане:'">
+                    Bino qavatlarini bosing, kun va tun rejimlarini almashtiring, qavat rejasida toʻlov foizi va xonadon maʼlumotlarini tekshiring:
                 </p>
             </div>
 
-            <!-- Interactive Matrix Box -->
-            <div class="max-w-4xl mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6 sm:p-8 shadow-2xl">
-                <!-- Status Legend -->
-                <div class="flex flex-wrap items-center justify-center gap-6 mb-8 text-xs font-semibold">
-                    <div class="flex items-center gap-2">
-                        <span class="w-3.5 h-3.5 rounded bg-emerald-500"></span>
-                        <span class="text-slate-300" x-text="lang === 'uz' ? 'Boʻsh (Sotuvda)' : 'Свободно'">Boʻsh (Sotuvda)</span>
+            <!-- Interactive Simulator Window -->
+            <div class="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-6 shadow-2xl">
+                <!-- Top Control Bar: View Switcher + Lighting Controls -->
+                <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 pb-5 mb-5 border-b border-slate-800">
+                    <!-- View Mode Tabs -->
+                    <div class="flex flex-wrap items-center gap-2">
+                        <button type="button"
+                                @click="demoView = 'facade'"
+                                :class="demoView === 'facade' ? 'bg-emerald-500 text-slate-950 font-bold shadow-lg shadow-emerald-500/20' : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700 font-semibold'"
+                                class="px-3.5 py-2 rounded-xl text-xs transition flex items-center gap-1.5">
+                            <span>🏢</span>
+                            <span x-text="lang === 'uz' ? '3D Bino Fasadi' : '3D Фасад здания'">3D Bino Fasadi</span>
+                        </button>
+                        <button type="button"
+                                @click="demoView = 'complex'"
+                                :class="demoView === 'complex' ? 'bg-emerald-500 text-slate-950 font-bold shadow-lg shadow-emerald-500/20' : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700 font-semibold'"
+                                class="px-3.5 py-2 rounded-xl text-xs transition flex items-center gap-1.5">
+                            <span>🗺️</span>
+                            <span x-text="lang === 'uz' ? 'Majmua Bosh Rejasi' : 'Генплан комплекса'">Majmua Bosh Rejasi</span>
+                        </button>
+                        <button type="button"
+                                @click="demoView = 'floor'"
+                                :class="demoView === 'floor' ? 'bg-emerald-500 text-slate-950 font-bold shadow-lg shadow-emerald-500/20' : 'bg-slate-800 text-slate-300 hover:bg-slate-700 border border-slate-700 font-semibold'"
+                                class="px-3.5 py-2 rounded-xl text-xs transition flex items-center gap-1.5">
+                            <span>📐</span>
+                            <span x-text="lang === 'uz' ? demoActiveFloor + '-qavat rejasi' : 'План ' + demoActiveFloor + ' этажа'">5-qavat rejasi</span>
+                        </button>
                     </div>
-                    <div class="flex items-center gap-2">
-                        <span class="w-3.5 h-3.5 rounded bg-amber-500"></span>
-                        <span class="text-slate-300" x-text="lang === 'uz' ? 'Band qilingan' : 'Забронировано'">Band qilingan</span>
-                    </div>
-                    <div class="flex items-center gap-2">
-                        <span class="w-3.5 h-3.5 rounded bg-rose-500"></span>
-                        <span class="text-slate-300" x-text="lang === 'uz' ? 'Sotilgan' : 'Продано'">Sotilgan</span>
+
+                    <!-- Right Bar: Lighting Modes (Facade) OR Legend (Floor) -->
+                    <div class="flex flex-wrap items-center gap-3">
+                        <div x-show="demoView === 'facade'" class="inline-flex items-center p-1 rounded-xl bg-slate-950 border border-slate-800 gap-1">
+                            <button type="button"
+                                    @click="demoLighting = 'day'"
+                                    :class="demoLighting === 'day' ? 'bg-sky-500 text-slate-950 font-bold' : 'text-slate-300 hover:text-white'"
+                                    class="px-3 py-1.5 rounded-lg text-xs transition flex items-center gap-1">
+                                <span>☀️</span>
+                                <span x-text="lang === 'uz' ? 'Kun' : 'День'">Kun</span>
+                            </button>
+                            <button type="button"
+                                    @click="demoLighting = 'sunset'"
+                                    :class="demoLighting === 'sunset' ? 'bg-amber-500 text-slate-950 font-bold' : 'text-slate-300 hover:text-white'"
+                                    class="px-3 py-1.5 rounded-lg text-xs transition flex items-center gap-1">
+                                <span>🌅</span>
+                                <span x-text="lang === 'uz' ? 'Quyosh botishi' : 'Закат'">Quyosh botishi</span>
+                            </button>
+                            <button type="button"
+                                    @click="demoLighting = 'night'"
+                                    :class="demoLighting === 'night' ? 'bg-indigo-500 text-white font-bold' : 'text-slate-300 hover:text-white'"
+                                    class="px-3 py-1.5 rounded-lg text-xs transition flex items-center gap-1">
+                                <span>🌙</span>
+                                <span x-text="lang === 'uz' ? 'Tun' : 'Ночь'">Tun</span>
+                            </button>
+                        </div>
+
+                        <!-- Compact Status Legend -->
+                        <div class="flex items-center gap-3 text-[11px] font-semibold px-2">
+                            <span class="inline-flex items-center gap-1.5 text-slate-300">
+                                <span class="w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+                                <span x-text="lang === 'uz' ? 'Boʻsh' : 'Свободно'">Boʻsh</span>
+                            </span>
+                            <span class="inline-flex items-center gap-1.5 text-slate-300">
+                                <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
+                                <span x-text="lang === 'uz' ? 'Band' : 'Бронь'">Band</span>
+                            </span>
+                            <span class="inline-flex items-center gap-1.5 text-slate-300">
+                                <span class="w-2.5 h-2.5 rounded-full bg-rose-400"></span>
+                                <span x-text="lang === 'uz' ? 'Sotilgan' : 'Продано'">Sotilgan</span>
+                            </span>
+                        </div>
                     </div>
                 </div>
 
-                <!-- 3-Floor Grid -->
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-8 items-start">
-                    <!-- Matrix Grid (Left 2 cols on md) -->
-                    <div class="md:col-span-2 space-y-3">
-                        <div class="grid grid-cols-3 gap-3">
-                            <template x-for="apt in apartments" :key="apt.number">
-                                <button type="button" 
-                                        @click="selectedApt = apt"
-                                        :class="{
-                                            'bg-emerald-500/20 border-emerald-500 text-emerald-300 hover:bg-emerald-500/30': apt.status === 'AVAILABLE',
-                                            'bg-amber-500/20 border-amber-500 text-amber-300 hover:bg-amber-500/30': apt.status === 'BOOKED',
-                                            'bg-rose-500/20 border-rose-500 text-rose-300 hover:bg-rose-500/30': apt.status === 'SOLD',
-                                            'ring-2 ring-white ring-offset-2 ring-offset-slate-900 scale-105': selectedApt.number === apt.number
-                                        }"
-                                        class="p-4 rounded-xl border text-left transition transform flex flex-col justify-between h-24">
-                                    <div class="flex justify-between items-center w-full">
-                                        <span class="font-extrabold text-base" x-text="'№' + apt.number"></span>
-                                        <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-950/60" x-text="apt.floor + '-qavat'"></span>
-                                    </div>
-                                    <div class="text-[11px] font-medium text-slate-400">
-                                        <span x-text="apt.rooms + ' xona'"></span> &bull; <span x-text="apt.area + ' m²'"></span>
-                                    </div>
+                <!-- Stage Grid: Left 8 Cols (Visual Viewport) + Right 4 Cols (Live HUD Inspector) -->
+                <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+
+                    <!-- Visual Explorer Stage -->
+                    <div class="lg:col-span-8 space-y-3">
+
+                        <!-- A. FACADE VIEW -->
+                        <div x-show="demoView === 'facade'" class="relative w-full aspect-[1932/1393] rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950 select-none">
+                            <!-- Base Lighting Renders -->
+                            <img src="{% static 'landing/images/explorer_day.webp' %}"
+                                 alt="Minor Avenue 3D Fasadi (Kun)"
+                                 width="1932" height="1393" loading="lazy" decoding="async"
+                                 :class="demoLighting === 'day' ? 'opacity-100' : 'opacity-0 pointer-events-none'"
+                                 class="absolute inset-0 w-full h-full object-cover transition-opacity duration-500">
+                            <img src="{% static 'landing/images/explorer_sunset.webp' %}"
+                                 alt="Minor Avenue 3D Fasadi (Quyosh botishi)"
+                                 width="1932" height="1393" loading="lazy" fetchpriority="low" decoding="async"
+                                 :class="demoLighting === 'sunset' ? 'opacity-100' : 'opacity-0 pointer-events-none'"
+                                 class="absolute inset-0 w-full h-full object-cover transition-opacity duration-500">
+                            <img src="{% static 'landing/images/explorer_night.webp' %}"
+                                 alt="Minor Avenue 3D Fasadi (Tun)"
+                                 width="1932" height="1393" loading="lazy" fetchpriority="low" decoding="async"
+                                 :class="demoLighting === 'night' ? 'opacity-100' : 'opacity-0 pointer-events-none'"
+                                 class="absolute inset-0 w-full h-full object-cover transition-opacity duration-500">
+
+                            <!-- Clickable Floor Band Polygons (each <svg> lives directly inside HTML <template x-for>) -->
+                            <template x-for="f in demoFloors" :key="f.floor">
+                                <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" class="absolute inset-0 w-full h-full z-10 pointer-events-none">
+                                    <polygon :points="demoPolyStr(f.poly)"
+                                             @mouseenter="demoHoveredFloor = f.floor"
+                                             @mouseleave="demoHoveredFloor = null"
+                                             @click="openDemoFloor(f.floor)"
+                                             @keydown.enter.prevent="openDemoFloor(f.floor)"
+                                             role="button"
+                                             tabindex="0"
+                                             :aria-label="(lang === 'uz' ? f.floor + '-qavat rejasini ochish' : 'Открыть план ' + f.floor + ' этажа')"
+                                             class="pointer-events-auto cursor-pointer transition-all duration-200 focus:outline-none"
+                                             vector-effect="non-scaling-stroke"
+                                             :fill="demoHoveredFloor === f.floor ? 'rgba(16, 185, 129, 0.36)' : 'rgba(16, 185, 129, 0.12)'"
+                                             :stroke="demoHoveredFloor === f.floor ? '#34d399' : 'rgba(52, 211, 153, 0.55)'"
+                                             :stroke-width="demoHoveredFloor === f.floor ? '2.5' : '1.4'" />
+                                </svg>
+                            </template>
+
+                            <!-- Foreground Canopy Foliage Mask -->
+                            <img src="{% static 'landing/images/explorer_canopy.webp' %}"
+                                 alt=""
+                                 aria-hidden="true"
+                                 width="1932" height="1393" loading="lazy" decoding="async"
+                                 :class="demoLighting === 'night' ? 'brightness-[0.42] contrast-110' : (demoLighting === 'sunset' ? 'brightness-[0.82] sepia-[0.18] saturate-125' : '')"
+                                 class="absolute inset-0 w-full h-full object-cover pointer-events-none z-20 transition-all duration-500">
+
+                            <!-- Floating HUD Pill (Top Left) -->
+                            <div class="absolute top-3 left-3 z-30 pointer-events-none">
+                                <div class="px-3.5 py-2 rounded-xl bg-slate-950/85 backdrop-blur-md border border-slate-700/80 shadow-lg text-left">
+                                    <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-400">Minor Avenue • Blok 1</div>
+                                    <template x-if="demoHoveredFloor">
+                                        <div class="text-xs font-bold text-white mt-0.5"
+                                             x-text="(() => { const fl = demoFloors.find(x => x.floor === demoHoveredFloor); return fl ? (lang === 'uz' ? fl.floor + '-qavat • ' + fl.avail + ' boʻsh • ' + fl.sold + ' sotilgan' : fl.floor + ' этаж • ' + fl.avail + ' своб. • ' + fl.sold + ' прод.') : ''; })()"></div>
+                                    </template>
+                                    <template x-if="!demoHoveredFloor">
+                                        <div class="text-xs text-slate-300 mt-0.5" x-text="lang === 'uz' ? 'Qavat rejasini ochish uchun qavatni bosing' : 'Нажмите на этаж для перехода к плану'">Qavat rejasini ochish uchun qavatni bosing</div>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <!-- Right-hand Quick Floor Selector Rail (Desktop / Tablet) -->
+                            <div class="hidden sm:flex flex-col gap-1.5 absolute right-3 top-1/2 -translate-y-1/2 z-30 bg-slate-950/85 backdrop-blur-md p-1.5 rounded-xl border border-slate-700/80 shadow-xl">
+                                <template x-for="f in demoFloors" :key="'rail-' + f.floor">
+                                    <button type="button"
+                                            @mouseenter="demoHoveredFloor = f.floor"
+                                            @mouseleave="demoHoveredFloor = null"
+                                            @click="openDemoFloor(f.floor)"
+                                            :class="demoHoveredFloor === f.floor ? 'bg-emerald-500 text-slate-950 font-extrabold' : 'bg-slate-800/90 text-slate-200 hover:bg-slate-700 font-bold'"
+                                            class="px-2.5 py-1.5 rounded-lg text-[11px] transition flex items-center justify-between gap-2 min-w-[64px]">
+                                        <span x-text="f.floor + 'F'"></span>
+                                        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+
+                        <!-- B. COMPLEX MASTERPLAN VIEW -->
+                        <div x-show="demoView === 'complex'" x-cloak class="relative w-full aspect-[1817/1393] rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950 select-none">
+                            <img src="{% static 'landing/images/explorer_complex.webp' %}"
+                                 alt="Minor Avenue Majmua Bosh Rejasi"
+                                 width="1817" height="1393" loading="lazy" decoding="async"
+                                 class="w-full h-full object-cover">
+
+                            <!-- Clickable Block Polygons (HTML <template x-for> wrapping <svg>) -->
+                            <template x-for="blk in demoComplexBlocks" :key="blk.id">
+                                <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" class="absolute inset-0 w-full h-full z-10 pointer-events-none">
+                                    <polygon :points="demoPolyStr(blk.poly)"
+                                             @mouseenter="demoHoveredBlock = blk.id"
+                                             @mouseleave="demoHoveredBlock = null"
+                                             @click="demoView = 'facade'"
+                                             role="button"
+                                             tabindex="0"
+                                             @keydown.enter.prevent="demoView = 'facade'"
+                                             :aria-label="blk.nameUz"
+                                             class="pointer-events-auto cursor-pointer transition-all duration-200 focus:outline-none"
+                                             vector-effect="non-scaling-stroke"
+                                             :fill="demoHoveredBlock === blk.id ? 'rgba(16, 185, 129, 0.35)' : 'rgba(16, 185, 129, 0.14)'"
+                                             :stroke="demoHoveredBlock === blk.id ? '#34d399' : '#10b981'"
+                                             :stroke-width="demoHoveredBlock === blk.id ? '2.5' : '1.6'" />
+                                </svg>
+                            </template>
+
+                            <!-- Floating Block Pills -->
+                            <template x-for="blk in demoComplexBlocks" :key="'pill-' + blk.id">
+                                <button type="button"
+                                        @mouseenter="demoHoveredBlock = blk.id"
+                                        @mouseleave="demoHoveredBlock = null"
+                                        @click="demoView = 'facade'"
+                                        :style="'left:' + blk.lx + '%; top:' + blk.ly + '%;'"
+                                        class="absolute -translate-x-1/2 -translate-y-1/2 z-20 px-2.5 py-1 rounded-lg bg-slate-950/90 hover:bg-emerald-500 text-white hover:text-slate-950 border border-emerald-400/60 shadow-lg text-[10px] sm:text-xs font-bold transition whitespace-nowrap">
+                                    <span x-text="lang === 'uz' ? blk.nameUz + ' • ' + blk.avail + ' boʻsh' : blk.nameRu + ' • ' + blk.avail + ' своб.'"></span>
                                 </button>
                             </template>
                         </div>
+
+                        <!-- C. FLOOR PLAN VIEW -->
+                        <div x-show="demoView === 'floor'" x-cloak class="space-y-3">
+                            <!-- Floor Switcher Toolbar -->
+                            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2">
+                                <button type="button"
+                                        @click="demoView = 'facade'"
+                                        class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition flex items-center gap-1.5">
+                                    <span>&larr;</span>
+                                    <span x-text="lang === 'uz' ? '3D Bino Fasadi' : '3D Фасад'">3D Bino Fasadi</span>
+                                </button>
+                                <div class="flex items-center gap-1">
+                                    <template x-for="f in demoFloors" :key="'ftab-' + f.floor">
+                                        <button type="button"
+                                                @click="openDemoFloor(f.floor)"
+                                                :class="demoActiveFloor === f.floor ? 'bg-emerald-500 text-slate-950 font-extrabold' : 'bg-slate-800 text-slate-300 hover:bg-slate-700 font-semibold'"
+                                                class="px-2.5 py-1 rounded-lg text-xs transition"
+                                                x-text="f.floor + 'F'"></button>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <!-- Interactive Blueprint + Polygons + Ring Badges -->
+                            <div class="relative w-full aspect-[2236/1130] rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950 select-none">
+                                <img src="{% static 'landing/images/explorer_floorplan.webp' %}"
+                                     alt="Minor Avenue Qavat Rejasi"
+                                     width="2236" height="1130" loading="lazy" decoding="async"
+                                     class="w-full h-full object-cover">
+
+                                <!-- SVG Apartment Hitboxes (HTML <template x-for> wrapping <svg>) -->
+                                <template x-for="apt in demoPlanApts" :key="'poly-' + apt.slot">
+                                    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" class="absolute inset-0 w-full h-full z-10 pointer-events-none">
+                                        <polygon :points="demoPolyStr(apt.poly)"
+                                                 @mouseenter="demoHoveredAptSlot = apt.slot"
+                                                 @mouseleave="demoHoveredAptSlot = null"
+                                                 @click="demoSelectedSlot = apt.slot"
+                                                 @keydown.enter.prevent="demoSelectedSlot = apt.slot"
+                                                 role="button"
+                                                 tabindex="0"
+                                                 :aria-label="'№' + apt.number"
+                                                 class="pointer-events-auto cursor-pointer transition-all duration-200 focus:outline-none"
+                                                 vector-effect="non-scaling-stroke"
+                                                 :fill="apt.status === 'AVAILABLE'
+                                                     ? ((demoHoveredAptSlot === apt.slot || demoSelectedSlot === apt.slot) ? 'rgba(16, 185, 129, 0.36)' : 'rgba(16, 185, 129, 0.14)')
+                                                     : (apt.status === 'BOOKED'
+                                                         ? ((demoHoveredAptSlot === apt.slot || demoSelectedSlot === apt.slot) ? 'rgba(245, 158, 11, 0.38)' : 'rgba(245, 158, 11, 0.18)')
+                                                         : ((demoHoveredAptSlot === apt.slot || demoSelectedSlot === apt.slot) ? 'rgba(244, 63, 94, 0.34)' : 'rgba(244, 63, 94, 0.16)'))"
+                                                 :stroke="apt.status === 'AVAILABLE' ? '#10b981' : (apt.status === 'BOOKED' ? '#f59e0b' : '#f43f5e')"
+                                                 :stroke-width="demoSelectedSlot === apt.slot ? '2.8' : '1.5'" />
+                                    </svg>
+                                </template>
+
+                                <!-- Frosted Ring Pins & Available Pins -->
+                                <template x-for="apt in demoPlanApts" :key="'pin-' + apt.slot">
+                                    <div :style="'left:' + apt.lx + '%; top:' + apt.ly + '%;'"
+                                         @click="demoSelectedSlot = apt.slot"
+                                         @mouseenter="demoHoveredAptSlot = apt.slot"
+                                         @mouseleave="demoHoveredAptSlot = null"
+                                         class="absolute -translate-x-1/2 -translate-y-1/2 z-20 cursor-pointer flex flex-col items-center">
+                                        <!-- Sold / Booked Circular Payment Progress Ring -->
+                                        <template x-if="apt.status !== 'AVAILABLE'">
+                                            <div :class="demoSelectedSlot === apt.slot ? 'scale-110 ring-2 ring-emerald-400' : 'hover:scale-105'"
+                                                 class="w-9 h-9 sm:w-12 sm:h-12 rounded-full bg-white/95 shadow-lg border border-slate-200 flex flex-col items-center justify-center relative transition-transform">
+                                                <svg class="w-full h-full -rotate-90" viewBox="0 0 44 44">
+                                                    <circle cx="22" cy="22" r="18" fill="none" stroke="#e2e8f0" stroke-width="3.5" />
+                                                    <circle cx="22" cy="22" r="18" fill="none"
+                                                            :stroke="demoRingStroke(apt.paid)"
+                                                            stroke-width="3.5"
+                                                            stroke-linecap="round"
+                                                            stroke-dasharray="113.1"
+                                                            :stroke-dashoffset="demoRingOffset(apt.paid)" />
+                                                </svg>
+                                                <div class="absolute inset-0 flex flex-col items-center justify-center leading-none">
+                                                    <span class="text-[8px] sm:text-[9px] font-bold text-slate-500" x-text="'№' + apt.number"></span>
+                                                    <span class="text-[9px] sm:text-[10px] font-black text-slate-900" x-text="apt.paid + '%'"></span>
+                                                </div>
+                                            </div>
+                                        </template>
+
+                                        <!-- Available Green Pin -->
+                                        <template x-if="apt.status === 'AVAILABLE'">
+                                            <div :class="demoSelectedSlot === apt.slot ? 'scale-110 ring-2 ring-white' : 'hover:scale-105'"
+                                                 class="w-9 h-9 sm:w-12 sm:h-12 rounded-full bg-emerald-500 text-slate-950 border-2 border-white shadow-lg flex flex-col items-center justify-center leading-none transition-transform">
+                                                <span class="text-[9px] sm:text-[11px] font-black" x-text="'№' + apt.number"></span>
+                                                <span class="text-[7px] sm:text-[8px] font-bold opacity-85" x-text="apt.rooms + 'x'"></span>
+                                            </div>
+                                        </template>
+
+                                        <!-- Fictional Short Buyer Tag (Sold/Booked on Desktop) -->
+                                        <template x-if="apt.status !== 'AVAILABLE' && apt.buyerShort">
+                                            <span class="hidden sm:inline-block mt-1 px-1.5 py-0.5 rounded bg-slate-950/90 text-white text-[9px] font-bold shadow border border-slate-700 whitespace-nowrap"
+                                                  x-text="apt.buyerShort"></span>
+                                        </template>
+                                    </div>
+                                </template>
+                            </div>
+                        </div>
+
                     </div>
 
-                    <!-- Selected Apartment Card (Right) -->
-                    <div class="p-6 rounded-xl bg-slate-800/80 border border-slate-700 text-left space-y-4">
-                        <div class="flex items-center justify-between border-b border-slate-700 pb-3">
-                            <div>
-                                <span class="text-xs text-slate-400 uppercase font-semibold">Xonadon kartochkasi</span>
-                                <h4 class="text-xl font-bold text-white" x-text="'№' + selectedApt.number"></h4>
-                            </div>
-                            <span :class="{
-                                      'bg-emerald-500/20 text-emerald-400 border-emerald-500/40': selectedApt.status === 'AVAILABLE',
-                                      'bg-amber-500/20 text-amber-400 border-amber-500/40': selectedApt.status === 'BOOKED',
-                                      'bg-rose-500/20 text-rose-400 border-rose-500/40': selectedApt.status === 'SOLD'
-                                  }" 
-                                  class="text-[11px] font-bold px-2.5 py-1 rounded-full border" 
-                                  x-text="selectedApt.status === 'AVAILABLE' ? (lang === 'uz' ? 'Boʻsh' : 'Свободно') : (selectedApt.status === 'BOOKED' ? (lang === 'uz' ? 'Band' : 'Бронь') : (lang === 'uz' ? 'Sotilgan' : 'Продано'))">
-                            </span>
-                        </div>
+                    <!-- Right HUD / Inspector Card (4 Cols) -->
+                    <div class="lg:col-span-4 space-y-4">
 
-                        <div class="space-y-2 text-xs">
-                            <div class="flex justify-between py-1 border-b border-slate-700/50">
-                                <span class="text-slate-400">Qavat:</span>
-                                <span class="font-bold text-white" x-text="selectedApt.floor"></span>
+                        <!-- Inspector when viewing FACADE -->
+                        <div x-show="demoView === 'facade'" class="p-5 rounded-xl bg-slate-800/80 border border-slate-700 space-y-4">
+                            <div class="border-b border-slate-700 pb-3 flex items-center justify-between">
+                                <div>
+                                    <span class="text-[11px] text-emerald-400 font-bold uppercase tracking-wider">Minor Avenue • Blok 1</span>
+                                    <h3 class="text-lg font-extrabold text-white" x-text="lang === 'uz' ? 'Qavatni tanlang' : 'Выберите этаж'">Qavatni tanlang</h3>
+                                </div>
+                                <span class="text-xs font-mono px-2 py-1 rounded bg-slate-900 text-slate-300 border border-slate-700">35 apt</span>
                             </div>
-                            <div class="flex justify-between py-1 border-b border-slate-700/50">
-                                <span class="text-slate-400">Xonalar soni:</span>
-                                <span class="font-bold text-white" x-text="selectedApt.rooms + ' xona'"></span>
-                            </div>
-                            <div class="flex justify-between py-1 border-b border-slate-700/50">
-                                <span class="text-slate-400">Maydoni:</span>
-                                <span class="font-bold text-white" x-text="selectedApt.area + ' m²'"></span>
-                            </div>
-                            <div class="flex justify-between py-1 pt-2">
-                                <span class="text-slate-400 font-semibold">Umumiy narx:</span>
-                                <span class="font-extrabold text-sm text-emerald-400" x-text="selectedApt.price + ' UZS'"></span>
+
+                            <div class="space-y-2">
+                                <template x-for="f in demoFloors" :key="'hud-f-' + f.floor">
+                                    <button type="button"
+                                            @mouseenter="demoHoveredFloor = f.floor"
+                                            @mouseleave="demoHoveredFloor = null"
+                                            @click="openDemoFloor(f.floor)"
+                                            :class="demoHoveredFloor === f.floor ? 'border-emerald-400 bg-emerald-500/15' : 'border-slate-700/80 bg-slate-900/70 hover:border-slate-600'"
+                                            class="w-full p-3 rounded-xl border text-left transition flex items-center justify-between">
+                                        <div>
+                                            <div class="text-sm font-bold text-white" x-text="lang === 'uz' ? f.floor + '-qavat' : f.floor + ' этаж'"></div>
+                                            <div class="text-[11px] text-slate-400 mt-0.5"
+                                                 x-text="lang === 'uz' ? (f.avail + ' boʻsh • ' + f.booked + ' band • ' + f.sold + ' sotilgan') : (f.avail + ' своб. • ' + f.booked + ' бронь • ' + f.sold + ' прод.')"></div>
+                                        </div>
+                                        <span class="text-xs font-bold text-emerald-400" x-text="lang === 'uz' ? 'Ochish →' : 'Открыть →'">Ochish &rarr;</span>
+                                    </button>
+                                </template>
                             </div>
                         </div>
 
-                        <a href="#demo-form" class="w-full mt-4 block text-center py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded-lg text-xs transition">
-                            <span x-text="lang === 'uz' ? 'Tizimda koʻrish' : 'Попробовать в системе'">Tizimda koʻrish</span> &rarr;
-                        </a>
+                        <!-- Inspector when viewing COMPLEX -->
+                        <div x-show="demoView === 'complex'" x-cloak class="p-5 rounded-xl bg-slate-800/80 border border-slate-700 space-y-4">
+                            <div class="border-b border-slate-700 pb-3">
+                                <span class="text-[11px] text-emerald-400 font-bold uppercase tracking-wider" x-text="lang === 'uz' ? 'Majmua Bosh Rejasi' : 'Генплан комплекса'">Majmua Bosh Rejasi</span>
+                                <h3 class="text-lg font-extrabold text-white">Minor Avenue Residence</h3>
+                            </div>
+                            <div class="space-y-2">
+                                <template x-for="blk in demoComplexBlocks" :key="'hud-blk-' + blk.id">
+                                    <button type="button"
+                                            @mouseenter="demoHoveredBlock = blk.id"
+                                            @mouseleave="demoHoveredBlock = null"
+                                            @click="demoView = 'facade'"
+                                            :class="demoHoveredBlock === blk.id ? 'border-emerald-400 bg-emerald-500/15' : 'border-slate-700/80 bg-slate-900/70 hover:border-slate-600'"
+                                            class="w-full p-3 rounded-xl border text-left transition flex items-center justify-between">
+                                        <div>
+                                            <div class="text-sm font-bold text-white" x-text="lang === 'uz' ? blk.nameUz + ' (' + blk.floors + ' qavat)' : blk.nameRu + ' (' + blk.floors + ' эт.)'"></div>
+                                            <div class="text-[11px] text-slate-400 mt-0.5"
+                                                 x-text="lang === 'uz' ? blk.avail + ' ta boʻsh • ' + blk.sold + ' ta sotilgan' : blk.avail + ' своб. • ' + blk.sold + ' прод.'"></div>
+                                        </div>
+                                        <span class="text-xs font-bold text-emerald-400" x-text="lang === 'uz' ? '3D Koʻrish →' : '3D Вид →'">3D Koʻrish &rarr;</span>
+                                    </button>
+                                </template>
+                            </div>
+                        </div>
+
+                        <!-- Inspector when viewing FLOOR PLAN -->
+                        <div x-show="demoView === 'floor'" x-cloak class="p-5 rounded-xl bg-slate-800/80 border border-slate-700 text-left space-y-4">
+                            <div class="flex items-center justify-between border-b border-slate-700 pb-3">
+                                <div>
+                                    <span class="text-[11px] text-slate-400 uppercase font-semibold" x-text="lang === 'uz' ? 'Xonadon kartochkasi • ' + demoActiveFloor + '-qavat' : 'Карточка квартиры • ' + demoActiveFloor + ' этаж'">Xonadon kartochkasi</span>
+                                    <h3 class="text-2xl font-black text-white" x-text="'№' + selectedDemoApt.number"></h3>
+                                </div>
+                                <span :class="{
+                                          'bg-emerald-500/20 text-emerald-400 border-emerald-500/40': selectedDemoApt.status === 'AVAILABLE',
+                                          'bg-amber-500/20 text-amber-400 border-amber-500/40': selectedDemoApt.status === 'BOOKED',
+                                          'bg-rose-500/20 text-rose-400 border-rose-500/40': selectedDemoApt.status === 'SOLD'
+                                      }"
+                                      class="text-[11px] font-bold px-2.5 py-1 rounded-full border"
+                                      x-text="selectedDemoApt.status === 'AVAILABLE' ? (lang === 'uz' ? 'Sotuvga tayyor' : 'Свободно') : (selectedDemoApt.status === 'BOOKED' ? (lang === 'uz' ? 'Band qilingan' : 'Бронь') : (lang === 'uz' ? 'Sotilgan' : 'Продано'))">
+                                </span>
+                            </div>
+
+                            <!-- Fictional Buyer & Payment Ring Summary (only for SOLD / BOOKED) -->
+                            <template x-if="selectedDemoApt.status !== 'AVAILABLE'">
+                                <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-700 space-y-2">
+                                    <div class="flex items-center justify-between text-xs">
+                                        <span class="text-slate-400" x-text="lang === 'uz' ? 'Xaridor (demo):' : 'Покупатель (демо):'">Mijoz:</span>
+                                        <span class="font-bold text-white" x-text="selectedDemoApt.buyerFull"></span>
+                                    </div>
+                                    <div class="flex items-center justify-between text-xs">
+                                        <span class="text-slate-400" x-text="lang === 'uz' ? 'Toʻlov holati:' : 'Оплачено:'">Toʻlov holati:</span>
+                                        <span class="font-extrabold text-emerald-400" x-text="selectedDemoApt.paid + '%'"></span>
+                                    </div>
+                                    <div class="w-full h-2 rounded-full bg-slate-800 overflow-hidden">
+                                        <div class="h-full rounded-full transition-all duration-300"
+                                             :class="selectedDemoApt.paid >= 75 ? 'bg-emerald-500' : (selectedDemoApt.paid >= 25 ? 'bg-amber-500' : 'bg-rose-500')"
+                                             :style="'width:' + selectedDemoApt.paid + '%'"></div>
+                                    </div>
+                                </div>
+                            </template>
+
+                            <!-- Specs Table -->
+                            <div class="space-y-2 text-xs">
+                                <div class="flex justify-between py-1.5 border-b border-slate-700/50">
+                                    <span class="text-slate-400" x-text="lang === 'uz' ? 'Qavat:' : 'Этаж:'">Qavat:</span>
+                                    <span class="font-bold text-white" x-text="demoActiveFloor"></span>
+                                </div>
+                                <div class="flex justify-between py-1.5 border-b border-slate-700/50">
+                                    <span class="text-slate-400" x-text="lang === 'uz' ? 'Xonalar soni:' : 'Комнат:'">Xonalar soni:</span>
+                                    <span class="font-bold text-white" x-text="lang === 'uz' ? selectedDemoApt.rooms + ' xona' : selectedDemoApt.rooms + '-комн.'"></span>
+                                </div>
+                                <div class="flex justify-between py-1.5 border-b border-slate-700/50">
+                                    <span class="text-slate-400" x-text="lang === 'uz' ? 'Umumiy maydon:' : 'Площадь:'">Umumiy maydon:</span>
+                                    <span class="font-bold text-white" x-text="selectedDemoApt.area + ' m²'"></span>
+                                </div>
+                                <div class="flex justify-between py-1.5 pt-2">
+                                    <span class="text-slate-400 font-semibold" x-text="lang === 'uz' ? 'Umumiy narx:' : 'Стоимость:'">Umumiy narx:</span>
+                                    <span class="font-extrabold text-sm text-emerald-400" x-text="selectedDemoApt.price + ' UZS'"></span>
+                                </div>
+                            </div>
+
+                            <!-- Quick Slot Picker (All 7 Apartments on This Floor) -->
+                            <div class="pt-1">
+                                <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-2" x-text="lang === 'uz' ? 'Qavatdagi xonadonlar' : 'Квартиры на этаже'">Qavatdagi xonadonlar</div>
+                                <div class="grid grid-cols-7 gap-1">
+                                    <template x-for="apt in demoPlanApts" :key="'slotbtn-' + apt.slot">
+                                        <button type="button"
+                                                @click="demoSelectedSlot = apt.slot"
+                                                :class="{
+                                                    'ring-2 ring-white font-extrabold': demoSelectedSlot === apt.slot,
+                                                    'bg-emerald-500/20 text-emerald-300 border-emerald-500/40': apt.status === 'AVAILABLE',
+                                                    'bg-amber-500/20 text-amber-300 border-amber-500/40': apt.status === 'BOOKED',
+                                                    'bg-rose-500/20 text-rose-300 border-rose-500/40': apt.status === 'SOLD'
+                                                }"
+                                                class="py-1.5 rounded-lg border text-[11px] transition text-center"
+                                                x-text="apt.number"></button>
+                                    </template>
+                                </div>
+                            </div>
+
+                            <a href="#demo-form" class="w-full block text-center py-2.5 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold rounded-xl text-xs transition shadow-lg shadow-emerald-500/20">
+                                <span x-text="lang === 'uz' ? 'Oʻz obʼyektingizda sinash →' : 'Попробовать на вашем объекте →'">Oʻz obʼyektingizda sinash &rarr;</span>
+                            </a>
+                        </div>
+
                     </div>
                 </div>
             </div>
@@ -654,45 +1196,50 @@
                 </h2>
             </div>
 
-            <div class="bg-slate-950 rounded-2xl border border-slate-800 overflow-hidden shadow-2xl">
+            <div class="bg-slate-950 rounded-2xl border border-slate-800 overflow-x-auto shadow-2xl">
                 <table class="w-full text-left border-collapse text-sm">
                     <thead>
                         <tr class="border-b border-slate-800 bg-slate-900/60 text-xs uppercase font-bold text-slate-400">
-                            <th class="p-4 sm:p-5">Amaliyot / Функция</th>
-                            <th class="p-4 sm:p-5 text-rose-400">❌ Eski usul (Excel / Qogʻoz)</th>
+                            <th class="p-4 sm:p-5" x-text="lang === 'uz' ? 'Jarayon / Funksiya' : 'Процесс / Функция'">Jarayon / Funksiya</th>
+                            <th class="p-4 sm:p-5 text-rose-400" x-text="lang === 'uz' ? '❌ Eski usul (Excel / Qogʻoz)' : '❌ По старинке (Excel / Бумага)'">❌ Eski usul (Excel / Qogʻoz)</th>
                             <th class="p-4 sm:p-5 text-emerald-400 bg-emerald-500/5">✅ TrustBuilding ERP</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-slate-800/60 text-xs sm:text-sm">
                         <tr>
-                            <td class="p-4 sm:p-5 font-semibold text-white">Xonadon band qilish tezligi</td>
-                            <td class="p-4 sm:p-5 text-slate-400">10-15 daqiqa (qoʻngʻiroqlar, tekshirish)</td>
-                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5">3 soniya (barcha xodimlarda sinxron)</td>
+                            <td class="p-4 sm:p-5 font-semibold text-white" x-text="lang === 'uz' ? '3D Bino va Qavat Taqdimoti' : '3D-презентация комплекса и этажей'">3D Bino va Qavat Taqdimoti</td>
+                            <td class="p-4 sm:p-5 text-slate-400" x-text="lang === 'uz' ? 'Statik PDF yoki ogʻzaki tushuntirish' : 'Статичный PDF или объяснение на пальцах'">Statik PDF yoki ogʻzaki tushuntirish</td>
+                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5" x-text="lang === 'uz' ? 'Kun/Tun 3D Eksplorer va jonli qavat rejasi' : '3D-эксплорер (День/Закат/Ночь) и интерактивный план'">Kun/Tun 3D Eksplorer va jonli qavat rejasi</td>
                         </tr>
                         <tr>
-                            <td class="p-4 sm:p-5 font-semibold text-white">Ikki marta sotib yuborish xavfi</td>
-                            <td class="p-4 sm:p-5 text-slate-400">Yuqori (insoniy omil va chalkashlik)</td>
-                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5">0% (tizim avtomatik bloklaydi)</td>
+                            <td class="p-4 sm:p-5 font-semibold text-white" x-text="lang === 'uz' ? 'Xonadon band qilish tezligi' : 'Скорость бронирования квартиры'">Xonadon band qilish tezligi</td>
+                            <td class="p-4 sm:p-5 text-slate-400" x-text="lang === 'uz' ? '10–15 daqiqa (qoʻngʻiroqlar, tekshirish)' : '10–15 минут (звонки, ручные сверки)'">10–15 daqiqa (qoʻngʻiroqlar, tekshirish)</td>
+                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5" x-text="lang === 'uz' ? '3 soniya (barcha xodimlarda sinxron)' : '3 секунды (синхронно у всех менеджеров)'">3 soniya (barcha xodimlarda sinxron)</td>
                         </tr>
                         <tr>
-                            <td class="p-4 sm:p-5 font-semibold text-white">Yuridik shartnoma tayyorlash</td>
-                            <td class="p-4 sm:p-5 text-slate-400">30 – 45 daqiqa Word faylda qoʻlda</td>
-                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5">10 soniya (avtomatik .docx)</td>
+                            <td class="p-4 sm:p-5 font-semibold text-white" x-text="lang === 'uz' ? 'Ikki marta sotib yuborish xavfi' : 'Риск двойной продажи'">Ikki marta sotib yuborish xavfi</td>
+                            <td class="p-4 sm:p-5 text-slate-400" x-text="lang === 'uz' ? 'Yuqori (insoniy omil va chalkashlik)' : 'Высокий (человеческий фактор)'">Yuqori (insoniy omil va chalkashlik)</td>
+                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5" x-text="lang === 'uz' ? '0% (tizim avtomatik bloklaydi)' : '0% (система автоматически блокирует)'">0% (tizim avtomatik bloklaydi)</td>
                         </tr>
                         <tr>
-                            <td class="p-4 sm:p-5 font-semibold text-white">Qarzdorlarga toʻlovni eslatish</td>
-                            <td class="p-4 sm:p-5 text-slate-400">Qoʻngʻiroq qilib qidirish, unutiladi</td>
-                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5">Eskiz orqali avtomatik shaxsiy SMS</td>
+                            <td class="p-4 sm:p-5 font-semibold text-white" x-text="lang === 'uz' ? 'Yuridik shartnoma tayyorlash' : 'Подготовка договора'">Yuridik shartnoma tayyorlash</td>
+                            <td class="p-4 sm:p-5 text-slate-400" x-text="lang === 'uz' ? '30–45 daqiqa Word faylda qoʻlda' : '30–45 минут ручного заполнения в Word'">30–45 daqiqa Word faylda qoʻlda</td>
+                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5" x-text="lang === 'uz' ? '10 soniya (avtomatik .docx)' : '10 секунд (автогенерация .docx)'">10 soniya (avtomatik .docx)</td>
                         </tr>
                         <tr>
-                            <td class="p-4 sm:p-5 font-semibold text-white">Kassa orderi va kvitansiya</td>
-                            <td class="p-4 sm:p-5 text-slate-400">Qoʻlda yozilgan daftarcha yoki cheksiz</td>
-                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5">KO-1 kassa orderi va rasmiy kvitansiyasi</td>
+                            <td class="p-4 sm:p-5 font-semibold text-white" x-text="lang === 'uz' ? 'Qarzdorlarga toʻlovni eslatish' : 'Напоминания о просрочках'">Qarzdorlarga toʻlovni eslatish</td>
+                            <td class="p-4 sm:p-5 text-slate-400" x-text="lang === 'uz' ? 'Qoʻngʻiroq qilib qidirish, unutiladi' : 'Ручные обзвоны, легко забыть'">Qoʻngʻiroq qilib qidirish, unutiladi</td>
+                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5" x-text="lang === 'uz' ? 'Eskiz orqali avtomatik shaxsiy SMS' : 'Автоматические персональные SMS (Eskiz)'">Eskiz orqali avtomatik shaxsiy SMS</td>
                         </tr>
                         <tr>
-                            <td class="p-4 sm:p-5 font-semibold text-white">Taʼsischi uchun hisobot</td>
-                            <td class="p-4 sm:p-5 text-slate-400">Buxgalteriya va sotuvdan kutish</td>
-                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5">Kuniga 2 marta avtomatik Telegram kokpit</td>
+                            <td class="p-4 sm:p-5 font-semibold text-white" x-text="lang === 'uz' ? 'Kassa orderi va kvitansiya' : 'Кассовый ордер и квитанция'">Kassa orderi va kvitansiya</td>
+                            <td class="p-4 sm:p-5 text-slate-400" x-text="lang === 'uz' ? 'Qoʻlda yozilgan daftarcha yoki cheksiz' : 'Рукописная тетрадь или без квитанции'">Qoʻlda yozilgan daftarcha yoki cheksiz</td>
+                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5" x-text="lang === 'uz' ? 'KO-1 kassa orderi va rasmiy kvitansiyasi' : 'Официальная квитанция стандарта КО-1'">KO-1 kassa orderi va rasmiy kvitansiyasi</td>
+                        </tr>
+                        <tr>
+                            <td class="p-4 sm:p-5 font-semibold text-white" x-text="lang === 'uz' ? 'Taʼsischi uchun hisobot' : 'Отчетность для учредителя'">Taʼsischi uchun hisobot</td>
+                            <td class="p-4 sm:p-5 text-slate-400" x-text="lang === 'uz' ? 'Buxgalteriya va sotuvdan kutish' : 'Долгое ожидание сверок от отдела продаж'">Buxgalteriya va sotuvdan kutish</td>
+                            <td class="p-4 sm:p-5 text-emerald-300 font-bold bg-emerald-500/5" x-text="lang === 'uz' ? 'Kuniga 2 marta avtomatik Telegram kokpit' : 'Автоматический Telegram-кокпит 2 раза в день'">Kuniga 2 marta avtomatik Telegram kokpit</td>
                         </tr>
                     </tbody>
                 </table>
@@ -735,7 +1282,7 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                         <div>
                             <label class="block text-xs font-bold text-slate-300 uppercase mb-2" x-text="lang === 'uz' ? 'Ism-familiyangiz *' : 'Ваше имя *'"></label>
-                            <input type="text" name="full_name" required placeholder="Alisher Qodirov" class="w-full px-4 py-3 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-sm focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition">
+                            <input type="text" name="full_name" required :placeholder="lang === 'uz' ? 'Alisher Qodirov' : 'Алишер Кадыров'" placeholder="Alisher Qodirov" class="w-full px-4 py-3 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-sm focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition">
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-slate-300 uppercase mb-2" x-text="lang === 'uz' ? 'Telefon raqamingiz *' : 'Номер телефона *'"></label>
@@ -746,22 +1293,22 @@
                     <div class="grid grid-cols-1 sm:grid-cols-2 gap-5">
                         <div>
                             <label class="block text-xs font-bold text-slate-300 uppercase mb-2" x-text="lang === 'uz' ? 'Kompaniya nomi' : 'Название компании'"></label>
-                            <input type="text" name="company_name" placeholder="Grand Build MCHJ" class="w-full px-4 py-3 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-sm focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition">
+                            <input type="text" name="company_name" :placeholder="lang === 'uz' ? 'Grand Build MCHJ' : 'ООО Grand Build'" placeholder="Grand Build MCHJ" class="w-full px-4 py-3 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-sm focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition">
                         </div>
                         <div>
                             <label class="block text-xs font-bold text-slate-300 uppercase mb-2" x-text="lang === 'uz' ? 'Obʼyektdagi xonadonlar soni' : 'Количество квартир в объекте'"></label>
                             <select name="apartments_count" class="w-full px-4 py-3 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-sm focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition">
-                                <option value="1-50">1 - 50 xonadon</option>
-                                <option value="50-200" selected>50 - 200 xonadon</option>
-                                <option value="200+">200+ xonadon</option>
-                                <option value="other">Boshqa / Rejalashtirilmoqda</option>
+                                <option value="1-50" x-text="lang === 'uz' ? '1 - 50 xonadon' : '1 - 50 квартир'">1 - 50 xonadon</option>
+                                <option value="50-200" selected x-text="lang === 'uz' ? '50 - 200 xonadon' : '50 - 200 квартир'">50 - 200 xonadon</option>
+                                <option value="200+" x-text="lang === 'uz' ? '200+ xonadon' : '200+ квартир'">200+ xonadon</option>
+                                <option value="other" x-text="lang === 'uz' ? 'Boshqa / Rejalashtirilmoqda' : 'Другое / Планируется'">Boshqa / Rejalashtirilmoqda</option>
                             </select>
                         </div>
                     </div>
 
                     <div>
                         <label class="block text-xs font-bold text-slate-300 uppercase mb-2" x-text="lang === 'uz' ? 'Qoʻshimcha savol yoki talablar (ixtiyoriy)' : 'Комментарий или вопросы (необязательно)'"></label>
-                        <textarea name="notes" rows="2" placeholder="Hozirda 120 xonadonli uy quryapmiz, shaxmatka va boʻlib toʻlash hisobini avtomatlashtirmoqchimiz..." class="w-full px-4 py-3 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-sm focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition"></textarea>
+                        <textarea name="notes" rows="2" :placeholder="lang === 'uz' ? 'Hozirda 120 xonadonli uy quryapmiz, shaxmatka va boʻlib toʻlash hisobini avtomatlashtirmoqchimiz...' : 'Строим жилой комплекс на 120 квартир, хотим автоматизировать шахматку и учет рассрочки...'" placeholder="Hozirda 120 xonadonli uy quryapmiz, shaxmatka va boʻlib toʻlash hisobini avtomatlashtirmoqchimiz..." class="w-full px-4 py-3 bg-slate-950/80 border border-slate-700 rounded-xl text-white text-sm focus:ring-2 focus:ring-emerald-500 focus:border-transparent outline-none transition"></textarea>
                     </div>
 
                     <button type="submit" 
@@ -793,6 +1340,7 @@
             </div>
         </div>
     </section>
+    </main>
 
     <!-- FOOTER -->
     <footer id="aloqa" class="bg-slate-950 border-t border-slate-800/80 py-12 text-slate-400 text-sm">
@@ -821,7 +1369,7 @@
     </footer>
 
     <!-- MODAL 1: PRIVACY POLICY (Maxfiylik Siyosati) -->
-    <div x-show="privacyModalOpen" x-cloak class="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+    <div x-show="privacyModalOpen" x-cloak role="dialog" aria-modal="true" class="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
         <div class="relative bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl text-left space-y-4 max-h-[85vh] overflow-y-auto" @click.away="privacyModalOpen = false">
             <div class="flex items-center justify-between border-b border-slate-800 pb-3">
                 <h3 class="text-lg font-bold text-white flex items-center gap-2">
@@ -865,7 +1413,7 @@
     </div>
 
     <!-- MODAL 2: TERMS OF SERVICE & DISCLAIMER (Foydalanish shartlari) -->
-    <div x-show="termsModalOpen" x-cloak class="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+    <div x-show="termsModalOpen" x-cloak role="dialog" aria-modal="true" class="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
         <div class="relative bg-slate-900 border border-slate-700 rounded-2xl max-w-2xl w-full p-6 sm:p-8 shadow-2xl text-left space-y-4 max-h-[85vh] overflow-y-auto" @click.away="termsModalOpen = false">
             <div class="flex items-center justify-between border-b border-slate-800 pb-3">
                 <h3 class="text-lg font-bold text-white flex items-center gap-2">

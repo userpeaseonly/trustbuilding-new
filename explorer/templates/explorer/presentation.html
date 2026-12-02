@@ -236,8 +236,10 @@
             <div class="flex items-center justify-between gap-2">
               <div>
                 <div class="text-xs font-extrabold" x-text="hs.block_number ? '{% trans 'Block' %} ' + hs.block_number : hs.name"></div>
-                <div class="text-[11px] {% if is_public %}text-slate-400{% else %}text-slate-500{% endif %}"
-                     x-text="hs.floor_count + 'F • ' + hs.stats.sold + ' {% trans 'Sold' %}'"></div>
+                <div class="text-[11px] {% if is_public %}text-slate-400{% else %}text-slate-500{% endif %}">
+                  <span x-text="hs.floor_count + 'F • ' + hs.stats.sold + ' {% trans 'Sold' %}'"></span>
+                  <span x-show="payload.is_crm && !hs.is_ready" x-cloak class="text-amber-600 font-semibold"> • {% trans "Setup in Studio" %}</span>
+                </div>
               </div>
               <span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold {% if is_public %}bg-emerald-500/15 text-emerald-400 border border-emerald-500/30{% else %}bg-emerald-50 text-emerald-700 border border-emerald-200{% endif %}"
                     x-text="hs.stats.available + ' {% trans 'Free' %}'"></span>

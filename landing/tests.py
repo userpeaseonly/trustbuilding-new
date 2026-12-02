@@ -77,3 +77,30 @@ class LandingAndSubdomainRoutingTests(TestCase):
         })
         self.assertRedirects(resp, reverse('landing:home'))
         self.assertTrue(LeadRequest.objects.filter(phone_number='+998909876543').exists())
+
+    def test_landing_showcases_explorer_and_sanitized_demo_data(self):
+        client = Client(SERVER_NAME='about.trust-building.uz')
+        resp = client.get('/?lang=uz')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.content.decode('utf-8')
+        body_lower = body.lower()
+
+        for asset in [
+            'explorer_day.webp',
+            'explorer_sunset.webp',
+            'explorer_night.webp',
+            'explorer_canopy.webp',
+            'explorer_floorplan.webp',
+            'explorer_complex.webp',
+            'explorer_presentation.png',
+        ]:
+            self.assertIn(asset, body)
+
+        self.assertIn('Minor Avenue', body)
+        self.assertNotIn('nur avenue', body_lower)
+        self.assertNotIn('$140', body)
+        self.assertNotIn('+998987008781', body)
+
+        resp_ru = client.get('/?lang=ru')
+        self.assertEqual(resp_ru.status_code, 200)
+        self.assertIn('3D-эксплорер', resp_ru.content.decode('utf-8'))

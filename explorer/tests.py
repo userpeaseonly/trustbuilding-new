@@ -782,3 +782,126 @@ class ExplorerTests(TestCase):
         )
         self.assertIsNotNone(_claim_job_for_execution(str(atomic_job.pk), 'First claim', progress=15))
         self.assertIsNone(_claim_job_for_execution(str(atomic_job.pk), 'Second claim', progress=15))
+
+    def test_pdf_page_ai_classifier_empty_pdf_error_and_studio_routing(self):
+        from pathlib import Path
+        from explorer.models import ExplorerAIJob
+        from explorer.services.extraction import classify_pdf_pages, extract_building_from_pdf
+        from explorer.tasks import run_pdf_extraction_job
+
+        png_bytes = _make_png_bytes(400, 300, (255, 255, 255))
+
+        def _fake_pdftoppm(cmd, **kwargs):
+            Path(f'{cmd[-1]}.png').write_bytes(png_bytes)
+
+        # 1a. Scanned raster page (high pixels, short non-keyword text) uses Gemini even when AI_ENABLED=False
+        def _fake_out_scanned(cmd, **kwargs):
+            if cmd[0] == 'pdfinfo':
+                return 'Pages:          2\n'
+            if cmd[0] == 'pdfimages':
+                return 'page   num  type   width height\n--------------------------------\n   1     0  image   1000  800\n   2     1  image   1000  800\n'
+            if cmd[0] == 'pdftotext':
+                pnum = int(cmd[cmd.index('-f') + 1])
+                return 'Cover 1' if pnum == 1 else 'Plan Sheet A'
+            return ''
+
+        with override_settings(GEMINI_API_KEY='fake-gemini-key', AI_ENABLED=False):
+            with patch('explorer.services.extraction.subprocess.check_output', side_effect=_fake_out_scanned):
+                with patch('explorer.services.extraction.subprocess.check_call', side_effect=_fake_pdftoppm):
+                    with patch(
+                        'explorer.services.extraction.ai_vision.classify_page_with_ai',
+                        side_effect=[
+                            {'kind': 'render', 'floors': [], 'is_aerial': False},
+                            {'kind': 'floor_plan', 'floors': [1, 2], 'is_aerial': False},
+                        ],
+                    ) as m_cls:
+                        res1 = classify_pdf_pages('/tmp/scanned.pdf', expected_floors=3)
+        self.assertEqual(res1['render_pages'], [1])
+        self.assertEqual(res1['floor_pages'], {2: [1, 2]})
+        self.assertEqual(m_cls.call_count, 2)
+
+        # 1b. Vector CAD page (max_pixels == 0) triggers AI classification when text rules find 0 floor plans
+        def _fake_out_vector(cmd, **kwargs):
+            if cmd[0] == 'pdfinfo':
+                return 'Pages:          1\n'
+            if cmd[0] == 'pdfimages':
+                return 'page   num  type   width height\n--------------------------------\n'
+            if cmd[0] == 'pdftotext':
+                return 'Drawing A-01 Vector Sheet'
+            return ''
+
+        with override_settings(GEMINI_API_KEY='fake-gemini-key', AI_ENABLED=False):
+            with patch('explorer.services.extraction.subprocess.check_output', side_effect=_fake_out_vector):
+                with patch('explorer.services.extraction.subprocess.check_call', side_effect=_fake_pdftoppm):
+                    with patch(
+                        'explorer.services.extraction.ai_vision.classify_page_with_ai',
+                        return_value={'kind': 'floor_plan', 'floors': [], 'is_aerial': False},
+                    ) as m_vec:
+                        res2 = classify_pdf_pages('/tmp/vector.pdf', expected_floors=3)
+        self.assertEqual(res2['floor_pages'], {1: [1, 2, 3]})
+        m_vec.assert_called_once()
+
+        # 2. Empty extraction (0 renders and 0 floor plans) raises ValueError & marks job/explorer FAILED
+        exp = BuildingExplorer.objects.create(building=self.building)
+        exp.source_pdf.save('empty.pdf', SimpleUploadedFile('empty.pdf', b'%PDF-1.4\n%eof', content_type='application/pdf'))
+        empty_cls = {'num_pages': 1, 'floor_pages': {}, 'render_pages': [], 'masterplan_pages': [], 'page_images': {}}
+        with patch('explorer.services.extraction.classify_pdf_pages', return_value=empty_cls):
+            with patch('explorer.services.extraction.subprocess.check_call', side_effect=_fake_pdftoppm):
+                with self.assertRaises(ValueError):
+                    extract_building_from_pdf(exp, '/tmp/empty.pdf')
+
+        job = ExplorerAIJob.objects.create(
+            company=self.company_a,
+            building_explorer=exp,
+            job_type=ExplorerAIJob.JOB_PDF_EXTRACT,
+            status=ExplorerAIJob.STATUS_QUEUED,
+        )
+        with patch('explorer.services.extraction.classify_pdf_pages', return_value=empty_cls):
+            with patch('explorer.services.extraction.subprocess.check_call', side_effect=_fake_pdftoppm):
+                run_pdf_extraction_job.apply(args=[str(job.pk)])
+        job.refresh_from_db()
+        exp.refresh_from_db()
+        self.assertEqual(job.status, ExplorerAIJob.STATUS_FAILED)
+        self.assertEqual(exp.extraction_status, BuildingExplorer.STATUS_FAILED)
+        self.assertIn('No exterior 3D renders or floor plans', job.error_message)
+
+        # 3. Studio exposes has_assets=False + last_extraction_error; index & complex route editors straight to Studio
+        cx = ComplexExplorer.objects.create(company=self.company_a, name='Routing Complex')
+        cx.masterplan_image.save('mp.png', SimpleUploadedFile('mp.png', _make_png_bytes(), content_type='image/png'))
+        ComplexBuildingHotspot.objects.create(
+            complex_explorer=cx,
+            building=self.building,
+            polygon_points=[[10, 10], [40, 10], [40, 40], [10, 40]],
+            label_x=25.0,
+            label_y=25.0,
+        )
+
+        self.client.force_login(self.company_a)
+        studio_url = reverse('explorer:building_studio', args=[self.building.pk])
+        view_url = reverse('explorer:building_view', args=[self.building.pk])
+
+        studio_html_empty = self.client.get(studio_url).content.decode('utf-8')
+        self.assertIn('"has_assets": false', studio_html_empty)
+        self.assertIn('No exterior 3D renders or floor plans', studio_html_empty)
+
+        idx_empty = self.client.get(reverse('explorer:index')).content.decode('utf-8')
+        self.assertIn(f'href="{studio_url}"', idx_empty)
+        self.assertNotIn(f'href="{view_url}"', idx_empty)
+
+        cx_empty = self.client.get(reverse('explorer:complex_view', args=[cx.pk])).content.decode('utf-8')
+        self.assertIn(f'"target_url": "{studio_url}"', cx_empty)
+        self.assertNotIn(f'{view_url}?complex={cx.pk}', cx_empty)
+
+        # Once a hero render (or floor plan) exists, Studio sets has_assets=True and routes switch to building_view
+        exp.hero_render.save('hero.png', SimpleUploadedFile('hero.png', _make_png_bytes(), content_type='image/png'))
+        exp.extraction_status = BuildingExplorer.STATUS_READY
+        exp.save()
+
+        studio_html_ready = self.client.get(studio_url).content.decode('utf-8')
+        self.assertIn('"has_assets": true', studio_html_ready)
+
+        idx_ready = self.client.get(reverse('explorer:index')).content.decode('utf-8')
+        self.assertIn(f'href="{view_url}"', idx_ready)
+
+        cx_ready = self.client.get(reverse('explorer:complex_view', args=[cx.pk])).content.decode('utf-8')
+        self.assertIn(f'"target_url": "{view_url}?complex={cx.pk}"', cx_ready)

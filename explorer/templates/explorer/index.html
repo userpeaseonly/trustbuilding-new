@@ -70,7 +70,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {% for card in building_cards %}
             <div class="bg-white border border-slate-200/90 rounded-xl overflow-hidden shadow-xs hover:shadow-md transition flex flex-col justify-between">
-                <a href="{% url 'explorer:building_view' building_pk=card.building.pk %}" class="h-36 bg-slate-900 relative overflow-hidden block group">
+                <a href="{% if card.has_assets or not can_edit %}{% url 'explorer:building_view' building_pk=card.building.pk %}{% else %}{% url 'explorer:building_studio' building_pk=card.building.pk %}{% endif %}" class="h-36 bg-slate-900 relative overflow-hidden block group">
                     {% if card.explorer and card.explorer.hero_render %}
                     <img src="{{ card.explorer.hero_render.url }}" alt="{{ card.building.name }}" class="w-full h-full object-cover group-hover:scale-[1.02] transition duration-300">
                     {% else %}
@@ -106,12 +106,18 @@
                     </div>
 
                     <div class="flex items-center gap-1.5 pt-2 border-t border-slate-100">
+                        {% if card.has_assets or not can_edit %}
                         <a href="{% url 'explorer:building_view' building_pk=card.building.pk %}" class="flex-1 text-center px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition">
                             {% trans "Open" %}
                         </a>
                         {% if can_edit %}
                         <a href="{% url 'explorer:building_studio' building_pk=card.building.pk %}" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold rounded-lg transition">
                             {% trans "Studio" %}
+                        </a>
+                        {% endif %}
+                        {% else %}
+                        <a href="{% url 'explorer:building_studio' building_pk=card.building.pk %}" class="flex-1 text-center px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold rounded-lg transition">
+                            {% trans "Setup in Studio" %}
                         </a>
                         {% endif %}
                         {% if card.share_url %}
