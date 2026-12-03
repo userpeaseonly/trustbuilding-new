@@ -97,10 +97,14 @@ class LandingAndSubdomainRoutingTests(TestCase):
             self.assertIn(asset, body)
 
         self.assertIn('Minor Avenue', body)
+        for section_id in ('id="live-demo"', 'id="kimlar-uchun"', 'id="imkoniyatlar"', 'id="kalkulyator"', 'id="ishga-tushirish"'):
+            self.assertIn(section_id, body)
         self.assertNotIn('nur avenue', body_lower)
         self.assertNotIn('$140', body)
         self.assertNotIn('+998987008781', body)
 
         resp_ru = client.get('/?lang=ru')
         self.assertEqual(resp_ru.status_code, 200)
-        self.assertIn('3D-эксплорер', resp_ru.content.decode('utf-8'))
+        ru_body = resp_ru.content.decode('utf-8')
+        self.assertIn('3D-эксплорер', ru_body)
+        self.assertIn('Калькулятор скрытых потерь', ru_body)
